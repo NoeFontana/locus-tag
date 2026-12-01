@@ -674,7 +674,7 @@ fn write_frame_dump(
 /// path. Applying this Förstner solver instead regresses pose by 4.5× on
 /// `regression_board_hub::board_charuco_v1_golden_forstner` — kept as a
 /// guard against future "let's add Newton/Förstner back" proposals. See
-/// `memory/project_refine_saddle_noop.md` for the full record.
+/// `docs/explanation/algorithms.md` §6.2 for the full record.
 #[cfg(feature = "bench-internals")]
 fn forstner_saddle(
     img: &locus_core::ImageView,

@@ -1745,8 +1745,8 @@ fn finalize_decoded_candidate(
     // `refined_corners.is_some()`) would carry the pre-refinement
     // homography forward into Phase D and `CharucoRefiner`, which
     // projects saddle predictions through `batch.homographies[i]`.
-    // The stale-`h_slot` failure mode is the same class as
-    // `memory/project_refine_saddle_noop.md`.
+    // See `docs/engineering/detection-batch-contract.md` §4 Phase C for
+    // why a stale `h_slot` is a hazard.
     //
     // A degenerate quad (zero area, collinear after rotation) has no homography:
     // `h_slot` then retains the previous one, mirroring pre-existing best-effort
