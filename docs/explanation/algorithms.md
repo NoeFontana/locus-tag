@@ -411,7 +411,7 @@ $$\begin{bmatrix} x_h \\ y_h \\ w_h \end{bmatrix} = \mathbf{H} \begin{bmatrix} u
 
 #### Structure-Tensor Gate (saddle iteration deliberately omitted)
 
-Sub-pixel refinement of the homography-predicted saddle was tried (Gauss-Newton on the structure-tensor / gradient pair, Förstner direct-solve) and **empirically falsified on this corpus** — the Newton step is quenched by structure-tensor scaling (`|step| ~ |∇I|/det(S) ~ 10⁻⁵ px`, below `f32` precision after the downstream cast), and applying Förstner regresses pose by ~4.5× on the `regression_board_hub::board_charuco_v1_golden_forstner` snapshot. The principled finding (see `memory/project_refine_saddle_noop.md` and `memory/project_aprilgrid_saddle_refinement_negative.md`) is that the homography projection of step (1) is already as good as it gets on this dataset.
+Sub-pixel refinement of the homography-predicted saddle was tried (Gauss-Newton on the structure-tensor / gradient pair, Förstner direct-solve) and **empirically falsified on this corpus** — the Newton step is quenched by structure-tensor scaling (`|step| ~ |∇I|/det(S) ~ 10⁻⁵ px`, below `f32` precision after the downstream cast), and applying Förstner regresses pose by ~4.5× on the `regression_board_hub::board_charuco_v1_golden_forstner` snapshot. The principled finding (the AprilGrid saddle-refinement negative is discussed in `docs/engineering/lessons/rotation-tail-and-edge-refinement.md`) is that the homography projection of step (1) is already as good as it gets on this dataset.
 
 What survives is a determinant-based rejection of degenerate windows. The structure tensor $\mathbf{S}$ is accumulated over a $(2r+1) \times (2r+1)$ window using 3×3 Sobel kernels:
 

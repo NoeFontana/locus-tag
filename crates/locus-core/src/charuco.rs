@@ -381,7 +381,7 @@ impl CharucoRefiner {
                 // principled Förstner replacement regresses pose by 4.5×
                 // on the ChArUco-golden corpus (see
                 // `regression_board_hub::board_charuco_v1_golden_forstner`
-                // and `memory/project_refine_saddle_noop.md`). What
+                // and `docs/explanation/algorithms.md` §6.2). What
                 // survives — and matters — is the determinant-based
                 // rejection of flat / low-conditioning windows.
                 let det_s = compute_structure_tensor_det(img, px, py, Self::ST_RADIUS);
@@ -512,7 +512,7 @@ fn apply_homography_col_major(data: &[f32; 9], u: f64, v: f64) -> [f64; 2] {
 /// Tikhonov-regularised structure-tensor determinant over a `(2·radius+1)²`
 /// window. Used as a flat-window rejection gate (`det < MIN_DET` ⇒ reject).
 /// Iterative saddle refinement on this corpus is empirically falsified;
-/// see `memory/project_refine_saddle_noop.md`.
+/// see `docs/explanation/algorithms.md` §6.2.
 fn compute_structure_tensor_det(img: &ImageView, cx: f64, cy: f64, radius: isize) -> f64 {
     let cxi = cx.floor() as isize;
     let cyi = cy.floor() as isize;
