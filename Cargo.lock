@@ -3086,11 +3086,11 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "helicoid"
-version = "0.0.11"
+version = "0.0.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ca4d3e5c8a500a80b5636759f0addc428881e94d8a9375dd1ea5d17010af865f"
+checksum = "65958e662eaef169adef9c1c64575ce47076eed4ce00a78ce0f6afc9d9e97b76"
 dependencies = [
- "helicoid-linalg",
+ "helicoid-linalg 0.0.13",
  "libm",
 ]
 
@@ -3099,6 +3099,15 @@ name = "helicoid-linalg"
 version = "0.0.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2c25b8a90c9d26652d4089a5deaec3cd140fa377c8ca1ff44be3aee45d9a6548"
+dependencies = [
+ "libm",
+]
+
+[[package]]
+name = "helicoid-linalg"
+version = "0.0.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "17ce8d8a133db09ab2d5776635fc8db48650a19129937afcad7596bf96235bf1"
 dependencies = [
  "libm",
 ]
@@ -3907,7 +3916,7 @@ dependencies = [
  "csv",
  "divan",
  "helicoid",
- "helicoid-linalg",
+ "helicoid-linalg 0.0.11",
  "image",
  "insta",
  "libm",
