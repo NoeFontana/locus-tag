@@ -3090,16 +3090,7 @@ version = "0.0.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65958e662eaef169adef9c1c64575ce47076eed4ce00a78ce0f6afc9d9e97b76"
 dependencies = [
- "helicoid-linalg 0.0.13",
- "libm",
-]
-
-[[package]]
-name = "helicoid-linalg"
-version = "0.0.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2c25b8a90c9d26652d4089a5deaec3cd140fa377c8ca1ff44be3aee45d9a6548"
-dependencies = [
+ "helicoid-linalg",
  "libm",
 ]
 
@@ -3916,7 +3907,7 @@ dependencies = [
  "csv",
  "divan",
  "helicoid",
- "helicoid-linalg 0.0.11",
+ "helicoid-linalg",
  "image",
  "insta",
  "libm",
