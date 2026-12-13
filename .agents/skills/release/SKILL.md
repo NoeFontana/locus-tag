@@ -1,6 +1,6 @@
 ---
-name: Release Process
-description: Cut a locus-tag release via cargo-release; CI handles publishing and the GitHub Release page.
+name: release
+description: Cut a locus-tag release via version bump and tag push; CI handles publishing and the GitHub Release page.
 ---
 
 # Release skill

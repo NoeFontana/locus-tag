@@ -1,6 +1,6 @@
 ---
-name: Testing
-description: Run and evaluate the comprehensive test suite (Rust unit + Python integration).
+name: testing
+description: Run and evaluate the comprehensive test suite (Rust unit, Python integration, and regression snapshots).
 ---
 
 # Testing Skill
@@ -57,5 +57,5 @@ TRACY_NO_INVARIANT_CHECK=1 LOCUS_EUROC_DATASET_DIR=tests/data/euroc \
 - **Pass/Fail:** All tests must pass (exit code 0).
 - **Correctness:** 0% failure rate in `proptest` suites.
 - **Accuracy:** RMSE of corner detection must not increase by more than 5% compared to baseline.
-- **Latency:** Must remain within 10% of targets defined in `performance_benchmark` skill.
+- **Latency:** Must remain within 10% of targets defined in `perf-benchmark` skill.
 - **Safety:** No new `unwrap()` or `panic!()` in code paths identified as "hot loops".
