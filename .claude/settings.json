@@ -1,0 +1,95 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(just --list)",
+      "Bash(just bootstrap)",
+      "Bash(just develop)",
+      "Bash(just build)",
+      "Bash(just check)",
+      "Bash(just test)",
+      "Bash(just test-fast)",
+      "Bash(just test-rust)",
+      "Bash(just test-py)",
+      "Bash(just test-doc)",
+      "Bash(just test-insta)",
+      "Bash(just check-aarch64)",
+      "Bash(just lint)",
+      "Bash(just lint-rust)",
+      "Bash(just lint-py)",
+      "Bash(just fmt)",
+      "Bash(just schema-check)",
+      "Bash(just audit)",
+      "Bash(just doc-rust)",
+      "Bash(just build-docs)",
+      "Bash(just lint-docs)",
+      "Bash(just pre-pr)",
+      "Bash(just versions)",
+      "Bash(cargo check:*)",
+      "Bash(cargo build:*)",
+      "Bash(cargo test:*)",
+      "Bash(cargo nextest run:*)",
+      "Bash(cargo insta test:*)",
+      "Bash(cargo clippy:*)",
+      "Bash(cargo fmt:*)",
+      "Bash(cargo doc:*)",
+      "Bash(cargo deny check:*)",
+      "Bash(uv run pytest:*)",
+      "Bash(uv run ruff:*)",
+      "Bash(uv run --group types:*)",
+      "Bash(uv run --group docs:*)",
+      "Bash(uv run python tools/export_profile_schema.py:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git branch:*)"
+    ],
+    "deny": [
+      "Read(./target*/**)",
+      "Read(./.venv/**)",
+      "Read(./site/**)",
+      "Read(./dist/**)",
+      "Read(./diagnostics/**)",
+      "Read(./.claude/worktrees/**)",
+      "Read(./Cargo.lock)",
+      "Read(./uv.lock)",
+      "Read(./.env*)",
+      "Read(./**/.env*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=$(jq -r '.tool_input.file_path // empty'); case \"$(basename \"$f\")\" in Cargo.lock|uv.lock|.env|.env.*) echo \"Blocked: $f is generated or secret. Update lockfiles via cargo/uv commands only; never edit .env files.\" >&2; exit 2 ;; esac; exit 0"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=$(jq -r '.tool_input.file_path // empty'); case \"$f\" in *.rs) rustfmt --edition 2024 \"$f\" 2>&1 | head -20 ;; *.py|*.pyi) [ -x .venv/bin/ruff ] && uv run --no-sync ruff format \"$f\" 2>&1 | head -20 ;; esac; exit 0"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 120,
+            "command": "in=$(cat); [ \"$(echo \"$in\" | jq -r '.stop_hook_active // false')\" = true ] && exit 0; git status --porcelain | grep -qE '\\.rs$|Cargo\\.toml$' || exit 0; cargo check --workspace --all-targets --message-format=short 1>&2 || exit 2"
+          }
+        ]
+      }
+    ]
+  }
+}

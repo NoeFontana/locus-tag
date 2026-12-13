@@ -102,7 +102,7 @@ TRACY_NO_INVARIANT_CHECK=1 cargo test --release --test regression_icra2020 --fea
 # The distortion suite (regression_distortion_hub) additionally requires
 # syncing the `aprilgrid_distortion_brown_conrady_v1_1920x1080` and
 # `aprilgrid_distortion_kannala_brandt_v1_1920x1080` configs — see
-# `.agent/skills/testing/SKILL.md` for the one-time setup.
+# `.agents/skills/testing/SKILL.md` for the one-time setup.
 TRACY_NO_INVARIANT_CHECK=1 \
 LOCUS_ICRA_DATASET_DIR=tests/data/icra2020 \
 LOCUS_HUB_DATASET_DIR=tests/data/hub_cache \
