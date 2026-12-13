@@ -24,8 +24,9 @@ jobs:
   validate-project:
     name: Validate Project & Lint Python
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Toolchains
         uses: ./.github/actions/setup-toolchain
@@ -51,8 +52,9 @@ jobs:
   type-check-python:
     name: Type Check Python (basedpyright)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Toolchains
         uses: ./.github/actions/setup-toolchain
@@ -69,8 +71,9 @@ jobs:
   rust-checks:
     name: Rust Lint & Test
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Toolchains
         uses: ./.github/actions/setup-toolchain
@@ -79,7 +82,7 @@ jobs:
           cache-key: rust-checks
 
       - name: Install Tools (Nextest, Insta)
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         with:
           tool: nextest,cargo-insta
 
@@ -96,7 +99,7 @@ jobs:
       # which would otherwise pull in optional `viz`/`bench-internals`
       # deps and contradict the `[graph]` scope in deny.toml.
       - name: cargo deny
-        uses: EmbarkStudios/cargo-deny-action@v2
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
         with:
           arguments: ''
 
@@ -147,8 +150,9 @@ jobs:
   rust-extras:
     name: Rust Cross-compile & Rustdoc
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Toolchains
         uses: ./.github/actions/setup-toolchain
@@ -160,7 +164,7 @@ jobs:
       # caching the .deb archives saves ~30-40s per run vs. re-fetching
       # from apt every time.
       - name: Cache apt packages (aarch64 toolchain)
-        uses: awalsh128/cache-apt-pkgs-action@latest
+        uses: awalsh128/cache-apt-pkgs-action@9b0ebd2696a96af6cadc7d8863f1facc97353a82 # v2.0.4
         with:
           packages: gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
           version: 1.0
@@ -185,8 +189,9 @@ jobs:
     name: Build wheel (abi3)
     needs: validate-project
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Toolchains
         uses: ./.github/actions/setup-toolchain
@@ -199,7 +204,7 @@ jobs:
           uv sync --frozen --group dev
           uv run maturin build --release --manifest-path crates/locus-py/Cargo.toml --out dist
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: wheel-abi3
           path: dist/*.whl
@@ -209,12 +214,13 @@ jobs:
     name: Test Python (${{ matrix.python-version }})
     needs: [build-wheel, rust-checks]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         python-version: ${{ fromJSON(inputs.python-matrix) }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Toolchains
         uses: ./.github/actions/setup-toolchain
@@ -226,7 +232,7 @@ jobs:
         run: uv sync --frozen --group dev --group bench --no-install-project
 
       - name: Download wheel artifact
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: wheel-abi3
           path: dist
@@ -241,8 +247,9 @@ jobs:
     name: Source Install (non_rectified)
     needs: [validate-project, rust-checks]
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Toolchains
         uses: ./.github/actions/setup-toolchain
@@ -294,8 +301,9 @@ jobs:
     name: Profile Schema & Stub Parity
     needs: [validate-project, build-wheel]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Toolchains
         uses: ./.github/actions/setup-toolchain
@@ -307,7 +315,7 @@ jobs:
         run: uv sync --frozen --group dev --no-install-project
 
       - name: Download wheel artifact
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: wheel-abi3
           path: dist
@@ -334,11 +342,12 @@ jobs:
     name: Wheel Install Smoke Test
     needs: build-wheel
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Download wheel artifact
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: wheel-abi3
           path: dist
@@ -346,13 +355,28 @@ jobs:
       - name: Smoke test each shipped profile
         run: bash scripts/ci/install_and_smoke_wheel.sh
 
+  actionlint:
+    name: Lint Workflows (actionlint)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Download actionlint
+        id: get_actionlint
+        shell: bash
+        run: bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/393031adb9afb225ee52ae2ccd7a5af5525e03e8/scripts/download-actionlint.bash) 1.7.11
+      - name: Check workflow files
+        shell: bash
+        run: ${{ steps.get_actionlint.outputs.executable }} -color
+
   robustness-testing:
     name: Robustness Testing (Proptest)
     needs: rust-checks
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Toolchains
         uses: ./.github/actions/setup-toolchain

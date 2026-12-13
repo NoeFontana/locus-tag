@@ -17,11 +17,14 @@ classifiers = [
     "License :: OSI Approved :: MIT License",
     "License :: OSI Approved :: Apache Software License",
     "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Programming Language :: Rust",
     "Topic :: Scientific/Engineering :: Image Recognition",
     "Typing :: Typed",
@@ -47,6 +50,17 @@ module-name = "locus"
 python-source = "crates/locus-py"
 manifest-path = "crates/locus-py/Cargo.toml"
 include = ["crates/locus-core/data/**/*", "LICENSE-APACHE", "LICENSE-MIT"]
+
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "Cargo.lock" },
+    { file = "crates/*/Cargo.toml" },
+    { file = "crates/locus-core/build.rs" },
+    { file = "crates/locus-core/src/**/*.rs" },
+    { file = "crates/locus-py/src/**/*.rs" },
+]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

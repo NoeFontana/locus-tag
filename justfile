@@ -13,12 +13,12 @@ default:
 
 # Set up the dev environment from a fresh clone.
 bootstrap:
-    uv sync --all-extras
-    uv run maturin develop --release --manifest-path crates/locus-py/Cargo.toml
+    uv sync --all-groups --all-extras
+    uv run maturin develop --profile pyext --manifest-path crates/locus-py/Cargo.toml
 
-# Fast iteration build (debug Rust, fast link).
+# Fast iteration build (optimized extension without LTO, fast link).
 develop:
-    uv run maturin develop --manifest-path crates/locus-py/Cargo.toml
+    uv run maturin develop --profile pyext --manifest-path crates/locus-py/Cargo.toml
 
 # Optimized abi3 wheel into target/wheels/.
 build:
@@ -106,15 +106,15 @@ build-docs:
 serve-docs:
     uv run --group docs mkdocs serve
 
-# Spell-check user-facing docs (excludes engineering/ internal dirs).
+# Spell-check user-facing docs (excludes engineering/ and changelogs/).
 lint-docs:
-    uv run --group docs codespell docs/ --skip "docs/engineering"
+    uv run --group docs codespell docs/ --skip "docs/engineering,docs/changelogs"
 
 # ---------------------------------------------------------------------------
 # Aggregator — what to run before pushing a PR.
 # ---------------------------------------------------------------------------
 
-pre-pr: lint audit test schema-check
+pre-pr: lint audit test schema-check doc-rust lint-docs
 
 # ---------------------------------------------------------------------------
 # Maintenance
@@ -128,7 +128,7 @@ clean-target:
 clean:
     cargo clean
     rm -rf .venv target/wheels
-    find crates/locus-py -name "_core*.so" -delete -o -name "_core*.pyd" -delete
+    find crates/locus-py -name "locus*.so" -delete -o -name "locus*.pyd" -delete
 
 # Print toolchain versions (paste into bug reports).
 versions:

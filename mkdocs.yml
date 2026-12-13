@@ -8,18 +8,24 @@ repo_name: NoeFontana/locus-tag
 theme:
   name: material
   features:
+    - navigation.tabs
+    - navigation.top
     - navigation.expand
     - navigation.indexes
+    - search.highlight
+    - search.share
     - content.code.copy
     - content.code.annotate
   palette:
-    - scheme: default
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
       primary: teal
       accent: purple
       toggle:
         icon: material/brightness-7
         name: Switch to dark mode
-    - scheme: slate
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
       primary: teal
       accent: purple
       toggle:
@@ -53,6 +59,9 @@ extra_javascript:
 
 plugins:
   - search
+  - mike:
+      alias_type: symlink
+      canonical_version: stable
   - mkdocstrings:
       handlers:
         python:
@@ -132,6 +141,9 @@ nav:
           - engineering/erf-simd-attempt-postmortem.md
   - Migration:
       - migration/config-refactor.md
+
+watch:
+  - crates/locus-py/locus
 
 extra:
   version:

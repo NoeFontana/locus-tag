@@ -6,6 +6,13 @@ members = [
 ]
 resolver = "2"
 
+[workspace.package]
+edition = "2024"
+rust-version = "1.92"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/NoeFontana/locus-tag"
+homepage = "https://github.com/NoeFontana/locus-tag"
+
 [workspace.lints.rust]
 unsafe_code = "deny" # Force explicit allow
 missing_docs = "warn"
@@ -38,8 +45,17 @@ split-debuginfo = "unpacked" # Keeps debug info in object files instead of dupli
 opt-level = 2
 debug = 0
 
+[profile.dev.build-override]
+opt-level = 0
+
 [profile.test]
 inherits = "dev"
+
+[profile.pyext]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
 
 [profile.release]
 opt-level = 3

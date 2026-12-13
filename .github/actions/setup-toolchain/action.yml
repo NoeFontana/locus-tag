@@ -27,7 +27,7 @@ runs:
   using: "composite"
   steps:
     - name: Install uv
-      uses: astral-sh/setup-uv@v10.4.0
+      uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       with:
         enable-cache: ${{ inputs.enable-uv-cache }}
         python-version: ${{ inputs.python-version }}
@@ -35,10 +35,10 @@ runs:
     # Channel / components / profile come from rust-toolchain.toml — single
     # source of truth for the workspace.
     - name: Install Rust
-      uses: dtolnay/rust-toolchain@stable
+      uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
     - name: Rust Cache
       if: inputs.enable-rust-cache == 'true'
-      uses: Swatinem/rust-cache@v2
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       with:
         key: ${{ inputs.cache-key }}
