@@ -5,6 +5,8 @@ loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+## [0.11.1] - 2026-12-13
+
 ### Changed
 
 - **AprilGrid corners are polished over each pixel's aperture, along sides bent as the lens
@@ -155,6 +157,10 @@ loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **Hub downloads use `HF_XET_HIGH_PERFORMANCE`.** `cargo xtask data` and the SOTA `fetch` set it
   to `1` for their Python child unless it is already set. It replaces `HF_HUB_ENABLE_HF_TRANSFER`,
   which `huggingface_hub` 2.x no longer uses and warns about.
+
+### Packaging & CI
+
+- Pin GitHub Actions to commit SHAs, switch Linux `aarch64` wheels to native runners, unify `[workspace.package]` metadata, and add `[profile.pyext]` and standardized `AGENTS.md` / `.agents/skills/`.
 
 ## Released versions
 
