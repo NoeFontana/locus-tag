@@ -1,9 +1,10 @@
 [package]
 name = "xtask"
 version = "0.0.0"
-edition = "2024"
+edition.workspace = true
+rust-version.workspace = true
 publish = false
-license = "MIT OR Apache-2.0"
+license.workspace = true
 description = "Repository automation: reproducible comparative benchmarking against pinned reference detectors."
 
 # Deliberately dependency-free: this crate only orchestrates processes

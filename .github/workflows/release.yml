@@ -57,11 +57,12 @@ jobs:
     name: Verify tag matches on-disk versions
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       publish: ${{ steps.gate.outputs.publish }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - name: Assert ref is a `v*` tag
         run: |
           set -euo pipefail
@@ -87,7 +88,7 @@ jobs:
             | python3 -c "import json,sys; m=json.load(sys.stdin); print(next(p['version'] for p in m['packages'] if p['name']=='locus-core'))")"
           py_version="$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")"
           echo "tag=${tag}  locus-core=${core_version}  pyproject=${py_version}"
-          if [[ "$tag" != "$core_version" || "$tag" != "$py_version" ]]; then
+          if ! [[ "$tag" == "$core_version" && "$tag" == "$py_version" ]]; then
             echo "::error::tag v${tag} does not match locus-core=${core_version} / pyproject=${py_version}" >&2
             exit 1
           fi
@@ -113,16 +114,17 @@ jobs:
     if: github.event_name != 'schedule'
     needs: verify-tag
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: release-build-rust
       - name: Package locus-core
         run: cargo package -p locus-core --locked
       - name: Upload Crate Artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: rust-crate
           path: target/package/*.crate
@@ -135,32 +137,35 @@ jobs:
     # `skipped`, which would skip this job by default. Force the build
     # to run anyway by checking event_name directly.
     if: always() && (needs.verify-tag.result == 'success' || github.event_name == 'schedule')
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        target: [x86_64, aarch64]
-        # `2_28` is pinned explicitly so the runbook's "manylinux_2_28"
-        # claim stays honest across maturin-action container bumps.
-        manylinux: ['2_28', musllinux_1_2]
+        include:
+          - os: ubuntu-latest
+            target: x86_64
+            manylinux: '2_28'
+          - os: ubuntu-latest
+            target: x86_64
+            manylinux: musllinux_1_2
+          - os: ubuntu-24.04-arm
+            target: aarch64
+            manylinux: '2_28'
+          - os: ubuntu-24.04-arm
+            target: aarch64
+            manylinux: musllinux_1_2
     steps:
-      - uses: actions/checkout@v7
-
-      - name: Set up QEMU
-        if: matrix.target == 'aarch64'
-        uses: docker/setup-qemu-action@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # pyo3 is pinned to abi3-py310 in crates/locus-py/Cargo.toml, so a
       # single wheel per (target, manylinux) covers Python 3.10+ — no
       # per-Py matrix.
       # Pass `target` as the bare arch (not the full `<arch>-unknown-linux-gnu`
       # triple) so maturin-action picks the glibc vs musl ABI from the
-      # `manylinux` flag. A pinned `-unknown-linux-gnu` target inside a
-      # musllinux_1_2 container ends up cross-linking with the host's
-      # x86_64 rust-lld against aarch64 objects — that's the failure
-      # mode v0.6.0-rc.1 exposed on the musllinux × aarch64 cell.
+      # `manylinux` flag.
       - name: Build Wheels
-        uses: PyO3/maturin-action@v1
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
         with:
           command: build
           target: ${{ matrix.target }}
@@ -168,7 +173,7 @@ jobs:
           manylinux: ${{ matrix.manylinux }}
 
       - name: Upload Wheels
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: wheels-linux-${{ matrix.target }}-${{ matrix.manylinux }}
           path: dist/*.whl
@@ -181,23 +186,24 @@ jobs:
     if: github.event_name != 'schedule'
     needs: verify-tag
     runs-on: macos-latest
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         target: [x86_64, aarch64]
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.10'
       - name: Build Wheels
-        uses: PyO3/maturin-action@v1
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
         with:
           command: build
           target: ${{ matrix.target }}-apple-darwin
           args: --out dist --release --manifest-path crates/locus-py/Cargo.toml
       - name: Upload Wheels
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: wheels-macos-${{ matrix.target }}
           path: dist/*.whl
@@ -210,24 +216,25 @@ jobs:
     if: github.event_name != 'schedule'
     needs: verify-tag
     runs-on: windows-latest
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         target: [x64]
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.10'
           architecture: ${{ matrix.target }}
       - name: Build Wheels
-        uses: PyO3/maturin-action@v1
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
         with:
           command: build
           target: x86_64-pc-windows-msvc
           args: --out dist --release --manifest-path crates/locus-py/Cargo.toml
       - name: Upload Wheels
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: wheels-windows-${{ matrix.target }}
           path: dist/*.whl
@@ -238,8 +245,9 @@ jobs:
     if: github.event_name != 'schedule'
     needs: verify-tag
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/setup-toolchain
         with:
           python-version: '3.10'
@@ -250,44 +258,47 @@ jobs:
         run: uv build --sdist --out-dir dist
 
       - name: Upload Sdist
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: sdist
           path: dist/*.tar.gz
           retention-days: 1
 
   # Smoke-test every Linux wheel we ship — both manylinux and musllinux
-  # variants, across x86_64 (native) and aarch64 (QEMU). macOS/Windows
-  # wheels skip pre-publish smoke (their runners bill 10×/2× and
-  # build-time ABI catches are usually sufficient — Rust + PyO3 + maturin
-  # surface dynamic-link issues at build); revisit if a platform-specific
-  # bug ever ships.
+  # variants, across native x86_64 and native aarch64 runners.
   wheel-validate:
     name: Smoke ${{ matrix.target }} ${{ matrix.manylinux }}
     if: github.event_name != 'schedule'
     needs: build-wheels-linux
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        target: [x86_64, aarch64]
-        manylinux: ['2_28', musllinux_1_2]
+        include:
+          - os: ubuntu-latest
+            target: x86_64
+            manylinux: '2_28'
+          - os: ubuntu-latest
+            target: x86_64
+            manylinux: musllinux_1_2
+          - os: ubuntu-24.04-arm
+            target: aarch64
+            manylinux: '2_28'
+          - os: ubuntu-24.04-arm
+            target: aarch64
+            manylinux: musllinux_1_2
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Download wheel artifact
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: wheels-linux-${{ matrix.target }}-${{ matrix.manylinux }}
           path: dist
 
-      - name: Set up QEMU
-        if: matrix.target == 'aarch64'
-        uses: docker/setup-qemu-action@v4
-
       # Run the smoke under a glibc image for manylinux wheels and a
-      # musl image for musllinux wheels. x86_64 uses the host arch
-      # directly; aarch64 layers on the QEMU set up above. Alpine ships
+      # musl image for musllinux wheels on the native host arch. Alpine ships
       # ash, not bash, so install bash there before invoking the script.
       - name: Smoke test
         run: |
@@ -296,11 +307,7 @@ jobs:
             musllinux_1_2) image=python:3.11-alpine; setup='apk add --no-cache bash >/dev/null';;
             *)             image=python:3.11-slim;  setup=':';;
           esac
-          case "${{ matrix.target }}" in
-            aarch64) platform=linux/arm64;;
-            *)       platform=linux/amd64;;
-          esac
-          docker run --rm --platform "$platform" \
+          docker run --rm \
             -v "$PWD:/work" -w /work \
             "$image" \
             sh -c "$setup && bash scripts/ci/install_and_smoke_wheel.sh"
@@ -316,6 +323,7 @@ jobs:
     name: Publish to PyPI
     needs: [verify-tag, build-wheels-linux, build-wheels-macos, build-wheels-windows, build-sdist, wheel-validate]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     # No `environment:` for now — GitHub Actions only enforces the
     # required-reviewer protection rule on private repos under Pro/Team
     # tiers, and free-tier private repos make the gate a no-op (which is
@@ -331,20 +339,20 @@ jobs:
       id-token: write   # OIDC for PyPI Trusted Publisher
     steps:
       - name: Download wheels
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: dist
           pattern: 'wheels-*'
           merge-multiple: true
 
       - name: Download sdist
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: sdist
           path: dist
 
       - name: Publish to PyPI (Trusted Publisher + PEP 740 attestations)
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
           attestations: true
 
@@ -356,6 +364,7 @@ jobs:
     name: Publish to crates.io
     needs: [verify-tag, build-rust, wheel-validate]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     # No `environment:` for now — see the matching comment on
     # `publish-pypi` for rationale and the upgrade path.
     if: |
@@ -365,12 +374,12 @@ jobs:
       id-token: write   # OIDC for rust-lang/crates-io-auth-action
       contents: read
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Mint short-lived crates.io token
         id: auth
-        uses: rust-lang/crates-io-auth-action@v1
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1
 
       - name: cargo publish locus-core
         env:
@@ -400,26 +409,27 @@ jobs:
       && (needs.publish-pypi.result == 'success' || needs.publish-pypi.result == 'skipped')
       && (needs.publish-crates-io.result == 'success' || needs.publish-crates-io.result == 'skipped')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write   # gh release create writes to the repo
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Download wheels
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: dist
           pattern: 'wheels-*'
           merge-multiple: true
 
       - name: Download sdist
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: sdist
           path: dist
 
       - name: Download .crate
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: rust-crate
           path: dist

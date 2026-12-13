@@ -1,12 +1,13 @@
 [package]
 name = "locus-core"
 version = "0.11.0"
-edition = "2024"
-license = "MIT OR Apache-2.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
 description = "A high-performance fiducial marker detector for robotics."
 readme = "README.md"
-repository = "https://github.com/NoeFontana/locus-tag"
-homepage = "https://github.com/NoeFontana/locus-tag"
+repository.workspace = true
+homepage.workspace = true
 documentation = "https://noefontana.github.io/locus-tag"
 keywords = ["apriltag", "aruco", "fiducial", "marker", "robotics"]
 categories = ["computer-vision", "science::robotics"]
