@@ -2,226 +2,226 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/changelogs/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/changelogs/v0.10.0/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/changelogs/v0.11.0/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/changelogs/v0.5.0/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/changelogs/v0.6.0/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/changelogs/v0.7.0/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/changelogs/v0.7.1/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/changelogs/v0.8.0/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/changelogs/v0.9.0/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/benchmarking/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/constraints/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/core/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/detection-batch-contract/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/erf-simd-attempt-postmortem/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/ffi_contracts/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/general-style/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/latency_audit_2160p_segmentation_addendum_2026-05-03/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/profiles/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/python-style/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/quality-gates/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/release-runbook/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/rust-style/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/stratification/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/track2_precision_threshold/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/workflow/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/benchmarking/euroc_error_budget/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/benchmarking/euroc_sota_20261004/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/benchmarking/lessons/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/benchmarking/liu4k_euroc_sota_20261001/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/benchmarking/micro-benchmarking-guide/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/benchmarking/model_edge_refinement_20260715/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/benchmarking/recall_autopsy_20261104/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/benchmarking/refine_variants_20260714/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/benchmarking/render_tag_sota_20260713/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/benchmarking/sota_scoreboard_20261004/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/lessons/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/lessons/edlines-segmentation/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/lessons/pose-covariance/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/lessons/recall-quad-icra/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/engineering/lessons/rotation-tail-and-edge-refinement/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/explanation/algorithms/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/explanation/architecture/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/explanation/coordinates/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/explanation/memory_model/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/explanation/performance/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/explanation/pipeline/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/how-to/add_dictionary/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/how-to/concurrent_detection/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/how-to/debug_with_rerun/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/how-to/install-with-distortion/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/how-to/per_instance_comparison/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/how-to/tune_and_compare/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/migration/config-refactor/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/reference/api/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
     <url>
          <loc>https://noefontana.github.io/locus-tag/stable/tutorials/guide/</loc>
-         <lastmod>2026-12-16</lastmod>
+         <lastmod>2026-12-21</lastmod>
     </url>
 </urlset>
