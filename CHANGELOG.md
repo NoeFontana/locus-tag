@@ -7,11 +7,19 @@ loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Dependencies
 
-- **Lockfile upgrades for published security advisories.** `Cargo.lock` and `uv.lock` move to
-  fixed releases (among them `rustls`, `rustls-webpki`, `tokio`, `url`, `quick-xml`, `aiohttp`,
-  `pillow`, `filelock`, `urllib3` and `pymdown-extensions`). No declared requirement changes.
-  Python 3.10 environments locked from this repository stay on `pillow` 12.3.0 and `filelock`
-  4.1.0, because the fixed releases require Python 3.11.
+- **Security: nothing that reaches users changes.** No declared Python or Cargo requirement
+  moves, and none of the advisory fixes below is in the code of the published wheels or of
+  `locus-core`. The one upgraded crate the wheel builds against is `libc` 0.2.192, which is not a
+  security fix. Installers resolve their own Python dependencies, including the `tune` extra's.
+- **Security, development and optional tooling only (lockfiles).**
+  - Python (`uv.lock`; dev, bench, ETL and docs environments, and the locked `tune` extra):
+    `aiohttp` 3.14.4, `pillow` 13.0.0, `filelock` 4.3.0, `urllib3` 2.8.0, `requests` 2.33.0,
+    `pymdown-extensions` 11.0.1, `anyio`, `certifi`, `fsspec`, `mako`, `multidict` and `pygments`.
+    Python 3.10 environments stay on `pillow` 12.3.0 and `filelock` 4.1.0, which still carry
+    advisories, because the fixed releases require Python 3.11.
+  - Rust (`Cargo.lock`; the optional `viz` tree and repository tooling): `rustls`,
+    `rustls-webpki`, `tokio`, `url`, `quick-xml`, `arrow-data`, `webbrowser` and others. Some
+    advisories remain where `rerun` 0.20 caps a parent crate.
 
 ## [0.11.1] - 2026-12-13
 
