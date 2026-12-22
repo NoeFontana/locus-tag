@@ -5,6 +5,14 @@ loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Dependencies
+
+- **Lockfile upgrades for published security advisories.** `Cargo.lock` and `uv.lock` move to
+  fixed releases (among them `rustls`, `rustls-webpki`, `tokio`, `url`, `quick-xml`, `aiohttp`,
+  `pillow`, `filelock`, `urllib3` and `pymdown-extensions`). No declared requirement changes.
+  Python 3.10 environments locked from this repository stay on `pillow` 12.3.0 and `filelock`
+  4.1.0, because the fixed releases require Python 3.11.
+
 ## [0.11.1] - 2026-12-13
 
 ### Changed
