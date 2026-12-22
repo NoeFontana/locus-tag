@@ -5,10 +5,13 @@ loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+## [0.11.2] - 2026-12-22
+
 ### Dependencies
 
-- **Security: nothing that reaches users changes.** No declared Python or Cargo requirement
-  moves, and none of the advisory fixes below is in the code of the published wheels or of
+- `locus-core` moves to `helicoid` and `helicoid-linalg` 0.0.14 (from 0.0.13).
+- **Security: nothing that reaches users changes.** No declared Python requirement moves,
+  and none of the advisory fixes below is in the code of the published wheels or of
   `locus-core`. The one upgraded crate the wheel builds against is `libc` 0.2.192, which is not a
   security fix. Installers resolve their own Python dependencies, including the `tune` extra's.
 - **Security, development and optional tooling only (lockfiles).**
