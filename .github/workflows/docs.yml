@@ -38,11 +38,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/setup-toolchain
         with:
-          python-version: '3.10'
+          python-version: '3.12'
           cache-key: docs
 
       - name: Install dependencies
-        run: uv sync --group docs --group dev
+        run: uv sync --locked --group docs --group dev
 
       - name: Build extension
         run: uv run maturin develop --manifest-path crates/locus-py/Cargo.toml
@@ -59,9 +59,9 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
-          python-version: '3.10'
+          python-version: '3.12'
       - name: Install docs deps
-        run: uv sync --group docs --no-install-project
+        run: uv sync --locked --group docs --no-install-project
       - name: Spell-check user-facing docs
         # engineering/ uses domain notation and is excluded from the site;
         # changelogs/ is verbatim historical CHANGELOG.md text (same domain
@@ -105,10 +105,10 @@ jobs:
       # 'locus'` and the deploy aborts.
       - uses: ./.github/actions/setup-toolchain
         with:
-          python-version: '3.10'
+          python-version: '3.12'
           cache-key: docs-deploy
       - name: Install dependencies
-        run: uv sync --group docs --group dev
+        run: uv sync --locked --group docs --group dev
       - name: Build extension
         run: uv run maturin develop --manifest-path crates/locus-py/Cargo.toml
       - name: Configure git identity

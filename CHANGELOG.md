@@ -5,6 +5,18 @@ loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Changed
+
+- Package metadata declares its licence as the SPDX expression `MIT OR Apache-2.0` (PEP 639),
+  replacing the deprecated licence table and classifiers. Building from source now needs
+  `maturin>=1.9.2`.
+
+### Security
+
+- Docs tooling on Python 3.11.5 or later requires `pymdown-extensions>=14.0.1`
+  (GHSA-c48q-f8xx-rh7r, GHSA-6p96-vxh5-5pg4). Older interpreters stay below 12. Nothing in the
+  published wheel is affected.
+
 ## [0.11.1] - 2026-12-13
 
 ### Changed
