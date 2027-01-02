@@ -5,22 +5,22 @@ orchestrates `git`, `cmake`, a C++ compiler and `uv`.
 
 ## `cargo xtask data` — pinned dataset provisioning
 
-Every external dataset (Hub synthetic suites, ICRA 2020, EuRoC, Liu4K) is declared once in
+Every external dataset (Hub synthetic suites, ICRA 2020, EuRoC, TUM-VI) is declared once in
 [`datasets.toml`](datasets.toml): source, **pin** (Hugging Face repository commit or URL
 checksum), size, licence, citation, destination under `tests/data/`, and readiness markers.
 
 ```bash
 cargo xtask data list                                # presence, kind, destination, licence
-cargo xtask data fetch euroc liu4k                   # idempotent; --force to refetch
+cargo xtask data fetch euroc tumvi                   # idempotent; --force to refetch
 cargo xtask data fetch hub --subsets all             # or a comma-separated config list
 cargo xtask data verify                              # missing or stale-pin copies → exit 1
 ```
 
 The implementation is `tools/bench/dataset_registry.py`; the Python bench CLI
-(`bench prepare`, `bench real`), `prepare_liu4k` / `DatasetLoader.prepare_icra` and
+(`bench prepare`, `bench real`), `DatasetLoader.prepare_icra` and
 `cargo xtask sota fetch` all go through it. Rust integration tests and Python loaders read
 the same `tests/data/` paths, so they need no configuration; `LOCUS_HUB_DATASET_DIR`,
-`LOCUS_ICRA_DATASET_DIR` and `LOCUS_EUROC_DATASET_DIR` relocate a dataset for both (`--dest`
+`LOCUS_ICRA_DATASET_DIR`, `LOCUS_EUROC_DATASET_DIR` and `LOCUS_TUMVI_DATASET_DIR` relocate a dataset for both (`--dest`
 overrides everything).
 
 Readiness markers appear only on success (archives are extracted into a staging directory
@@ -44,9 +44,9 @@ uv sync --group bench                                   # once
 uv run maturin develop --release --manifest-path crates/locus-py/Cargo.toml
 cargo xtask sota setup                                  # once (~10 min): OpenCV + aruco_nano + runner
 cargo xtask sota list                                   # benchmark names
-cargo xtask sota all liu4k                              # fetch, run, score, report
+cargo xtask sota all tumvi                              # fetch, run, score, report
 cargo xtask sota run euroc --jobs 4 --stride 2          # quick accuracy-only pass
-cargo xtask sota run liu4k --detectors 'locus:standard,locus:mine=standard+my.json,aruco_nano'
+cargo xtask sota run tumvi --detectors 'locus:standard,locus:mine=standard+my.json,opencv_apriltag'
 cargo xtask sota scoreboard                             # win table over every scored benchmark
 ```
 
@@ -92,7 +92,7 @@ width, scorer, ground truth and its pixel convention, unsupported references) an
 
 | Benchmark | Content | Ground truth | Scorer |
 | :-- | :-- | :-- | :-- |
-| `liu4k` | 924 4K photos, `ARUCO_MIP_36h12` (Zenodo 10.5281/zenodo.18667018, CC BY 4.0) | ids + corners | aruco_nano `testperf.cpp` rule: same id, centre ≤ 10 px, first-match TP/FP/FN; recall by marker side; corner error |
+| `tumvi` | 436 16-bit 512×512 frames of the TUM-VI `calib-cam1` sequence, 6×6 Kalibr AprilGrid (tag36h11, **2-bit border**), 195° Kannala–Brandt fisheye (CC BY 4.0) | none per corner | GT-free: same board-homography protocol as `euroc`, with exact Newton–Raphson Kannala–Brandt inversion within the 255 px valid radius |
 | `euroc` | 1450 frames of the EuRoC `cam_april` sequence, 6×6 Kalibr AprilGrid (tag36h11, **2-bit border**), strong radtan distortion | none per corner | GT-free: a homography after undistortion, pooled from the self-consistent detectors, defines presence and precision (4 px gate in image pixels, only within the 380 px radius where the published lens model holds); leave-one-tag-out corner error, measured on undistorted corners, on a common tag set |
 | `icra-{forward,circle,random}` | ICRA 2020 AprilTag localization dataset, `pure_tags` images, tag36h11 | corners (`tags.csv`) | `gt-csv` |
 | `hub-{640,720p,1080p,4k,high-iso,low-key,raw-pipeline,tag16h5}` | Locus render-tag suites (Blender), one tag per frame | corners (`rich_truth.json`) | `gt-hub` |

@@ -104,7 +104,7 @@ fn bench_segmentation_real_icra_threshold_model_1080p(bencher: divan::Bencher) {
 }
 
 // ---------------------------------------------------------------------------
-// Thread-scaling benches (Liu4K-like textured 4K frames)
+// Thread-scaling benches (textured 4K frames)
 //
 // The three `bench_segmentation_real_*` benches run on the process-global rayon
 // pool, which `main` pins to one thread; they are the "must not regress" gate
@@ -113,15 +113,14 @@ fn bench_segmentation_real_icra_threshold_model_1080p(bencher: divan::Bencher) {
 // the same run, independently of `RAYON_NUM_THREADS`.
 // ---------------------------------------------------------------------------
 
-/// Deterministic stand-in for a Liu4K frame: a low-key, high-frequency textured
-/// background (the "water ripple" regime that dominates Liu4K) with a handful of
-/// large black-bordered markers on top.
+/// Deterministic high-frequency textured frame: a low-key, speckled
+/// background with a handful of large black-bordered markers on top.
 ///
-/// The texture is what makes Liu4K expensive for CCL: after tile thresholding it
-/// produces a speckled foreground with ~10^6 RLE runs per 4K frame, versus ~10^5
-/// for the (mostly flat) ICRA frames. No RNG crate is used: the pixel value is a
-/// pure function of (x, y), so the frame is byte-reproducible everywhere.
-fn liu4k_like_frame(width: usize, height: usize) -> Vec<u8> {
+/// After tile thresholding the texture produces a speckled foreground with
+/// ~10^6 RLE runs per 4K frame, versus ~10^5 for the (mostly flat) ICRA
+/// frames. No RNG crate is used: the pixel value is a pure function of
+/// (x, y), so the frame is byte-reproducible everywhere.
+fn textured_frame(width: usize, height: usize) -> Vec<u8> {
     let mut data = vec![0u8; width * height];
     for y in 0..height {
         for x in 0..width {
@@ -133,7 +132,7 @@ fn liu4k_like_frame(width: usize, height: usize) -> Vec<u8> {
             let noise = ((h >> 33) & 0x3F) as u8; // 0..63
 
             // Low-frequency lighting ramp keeps the local tile range small and
-            // the absolute level low (the Liu4K "low key" regime).
+            // the absolute level low.
             let ramp = 24 + u8::try_from((x / 97 + y / 61) % 40).unwrap();
 
             data[y * width + x] = noise / 2 + ramp;
@@ -231,13 +230,13 @@ fn bench_seg(bencher: divan::Bencher, input: &SegInput) {
 
 #[bench]
 fn bench_segmentation_textured_4k(bencher: divan::Bencher) {
-    let input = SegInput::new(liu4k_like_frame(3840, 2160), 3840, 2160);
+    let input = SegInput::new(textured_frame(3840, 2160), 3840, 2160);
     bench_seg(bencher, &input);
 }
 
 #[bench]
 fn bench_segmentation_textured_1080p(bencher: divan::Bencher) {
-    let input = SegInput::new(liu4k_like_frame(1920, 1080), 1920, 1080);
+    let input = SegInput::new(textured_frame(1920, 1080), 1920, 1080);
     bench_seg(bencher, &input);
 }
 

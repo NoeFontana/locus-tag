@@ -34,10 +34,6 @@ metric. 1 thread for latency; AMD EPYC-Milan, `--release`.
 | | | Precision | **100.0 %** | 99.993 % (OpenCV `APRILTAG`) |
 | | | Leave-one-out corner error, median / p90 | **0.258 / 0.483 px** | 0.520 / 1.009 px |
 | | | Latency per image | 8.9 ms | 8.4 ms |
-| Liu4K | Real 4K photos, ArUco MIP 36h12 | Recall | 44.7 % | **66.3 %** (aruco_nano) |
-| render-tag 1080p | Blender, single tag36h11 | Corner error, debiased mean / p90 | **0.062 / 0.109 px** | 0.230 / 0.326 px |
-| render-tag 4K | | Corner error, debiased mean / p90 | **0.050 / 0.083 px** | 0.221 / 0.314 px |
-| ChArUco render | Board, ArUco 6x6_250 | Corner error, debiased mean / p90 | **0.032 / 0.052 px** | 0.170 / 0.233 px |
 | ICRA 2020 forward | Rendered, dense tag36h11 | Recall | **72.7 %** | 53.7 % (aruco_nano) |
 
 - **EuRoC** is the real-camera benchmark with a verifiable board model:
@@ -46,8 +42,9 @@ metric. 1 thread for latency; AMD EPYC-Milan, `--release`.
   detector found. Locus decodes about four times as many tags per frame as
   before the 2026-10-04 changes; per decoded tag it is faster than every
   reference, per frame it is slower.
-- **Liu4K** recall is an open gap, traced to the threshold model
-  ([recall lessons](../engineering/lessons/recall-quad-icra.md)).
+- **TUM-VI `calib-cam1`** extends the same GT-free board protocol to a
+  195° Kannala–Brandt fisheye camera (`512×512`, 16-bit PNGs, CC BY 4.0),
+  replacing the lower-quality Liu4K set.
 - **Debiased corner error** removes each detector's mean radial offset on
   the benchmark before scoring. A tone curve shifts every gradient edge the
   same way, so that offset belongs to the dataset; it is reported separately
@@ -55,7 +52,7 @@ metric. 1 thread for latency; AMD EPYC-Milan, `--release`.
   within 0.03 px after its [photometric inset calibration](algorithms.md#26-marker-photometric-inset-calibration)).
 
 Sources: the [EuRoC report](../engineering/benchmarking/euroc_sota_20261004.md)
-(EuRoC and Liu4K rows, refreshed 2026-11-09) and the
+(EuRoC row, refreshed 2026-11-09) and the
 [2026-10-04 scoreboard](../engineering/benchmarking/sota_scoreboard_20261004.md)
 (render-tag, ChArUco and ICRA rows). Both list the full win tables, latency per
 benchmark, and verified hardware.

@@ -8,7 +8,7 @@ Strict boundaries between measurement tools, to avoid the "Observer Effect" (see
 
 ### Comparative tier: `cargo xtask sota` (published comparisons)
 *   **Tool**: `cargo xtask sota` ([`xtask/README.md`](https://github.com/NoeFontana/locus-tag/blob/main/xtask/README.md)).
-*   **Purpose**: Reproducible comparison against **pinned** references — OpenCV `aruco` 4.10.0 (three corner refiners), aruco_nano `961b18b`, AprilTag 3 — on every dataset they can decode (Liu4K, EuRoC, ICRA 2020, the render-tag and board suites). It reports recall, precision, F1, order-preserving and **debiased** corner error, and latency, and ends with a win table; `cargo xtask sota scoreboard` aggregates every scored benchmark.
+*   **Purpose**: Reproducible comparison against **pinned** references — OpenCV `aruco` 4.10.0 (three corner refiners), aruco_nano `961b18b`, AprilTag 3 — on every dataset they can decode (EuRoC, TUM-VI, ICRA 2020, the render-tag and board suites). It reports recall, precision, F1, order-preserving and **debiased** corner error, and latency, and ends with a win table; `cargo xtask sota scoreboard` aggregates every scored benchmark.
 *   **Rule**: Any published "Locus vs X" number comes from this tool. Publish latency only from `--jobs 1` runs on an idle machine. The Python sweep tools (`bench sweep` / `tune` / `compare-instances`) use the unpinned `opencv-python` wheel from the `bench` group and are for exploration, not publication.
 
 ### Tier 1: End-to-End Regression (The Python CLI)
@@ -34,19 +34,19 @@ Source of truth for core engine performance and regressions.
 
 ### Dataset provisioning
 
-Every external dataset (Hub render suites, ICRA 2020, EuRoC, Liu4K) is pinned in `xtask/datasets.toml` and fetched into `tests/data/` with `cargo xtask data`:
+Every external dataset (Hub render suites, ICRA 2020, EuRoC, TUM-VI) is pinned in `xtask/datasets.toml` and fetched into `tests/data/` with `cargo xtask data`:
 
 ```bash
 cargo xtask data list                                  # what exists, where, licence
 cargo xtask data fetch icra2020-forward icra2020-circle
-cargo xtask data fetch euroc liu4k                     # EuRoC mirror needs `hf auth login` or HF_TOKEN
+cargo xtask data fetch euroc tumvi                     # EuRoC mirror needs `hf auth login` or HF_TOKEN
 cargo xtask data fetch hub --subsets all
 cargo xtask data verify                                # missing or stale-pin copies -> exit 1
 ```
 
 `cargo xtask data` (and the SOTA `fetch`) download in Xet's high-performance mode by setting `HF_XET_HIGH_PERFORMANCE=1` for the Python child; export it as `0` to opt out. It replaces `HF_HUB_ENABLE_HF_TRANSFER`, which `huggingface_hub` 2.x ignores and warns about.
 
-Rust tests and Python loaders read the same `tests/data/` paths. `LOCUS_ICRA_DATASET_DIR`, `LOCUS_EUROC_DATASET_DIR` and `LOCUS_HUB_DATASET_DIR` only relocate a dataset — except that the render-tag and distortion Hub suites still require `LOCUS_HUB_DATASET_DIR` to be set (they skip otherwise).
+Rust tests and Python loaders read the same `tests/data/` paths. `LOCUS_ICRA_DATASET_DIR`, `LOCUS_EUROC_DATASET_DIR`, `LOCUS_TUMVI_DATASET_DIR` and `LOCUS_HUB_DATASET_DIR` only relocate a dataset — except that the render-tag and distortion Hub suites still require `LOCUS_HUB_DATASET_DIR` to be set (they skip otherwise).
 
 ### Regression Suite (ICRA 2020)
 
@@ -162,52 +162,28 @@ PYTHONPATH=. uv run --group bench tools/cli.py bench real --scenarios forward
 PYTHONPATH=. uv run --group bench tools/cli.py bench real --scenarios forward --compare
 ```
 
-### Real-World Evaluation (Liu4K)
-Liu4K is a 924-image, roughly 4K real-photo ArUco set released with the aruco_nano
-paper. Ground truth is per-marker corners and ids only (no poses, no intrinsics),
-so the CLI reports quad recall and, with the matching dictionary, id-aware decode
-recall/precision. **No pose numbers are produced**, so the Fast/Accurate pose-mode
-rule does not apply.
+### Real-World Evaluation (TUM-VI `calib-cam1`)
+TUM-VI `calib-cam1` is a 436-frame calibration sequence recorded with a 195°
+Kannala–Brandt fisheye camera (`512×512` 16-bit PNGs) viewing a 6×6 Kalibr
+AprilGrid (`AprilTag36h11`, 2-bit border). `cargo xtask sota all tumvi` runs the
+same ground-truth-free board protocol as EuRoC, using exact Newton–Raphson
+Kannala–Brandt inversion inside `TUMVI_VALID_RADIUS_PX = 255.0`.
 
 ```bash
-# Quad recall (id-agnostic; accepted + decoder-rejected quads within 10 px of a GT centre)
-PYTHONPATH=. uv run --group bench tools/cli.py bench real --dataset liu4k
-
-# Adds id-aware decode TP/FP/FN, recall, precision, F1 (markers use ARUCO_MIP_36h12)
-PYTHONPATH=. uv run --group bench tools/cli.py bench real --dataset liu4k --family ArUcoMip36h12
-
-# Variant: sharpening off (the LocalMean (opt-in) threshold variants are analysed in the real-image snapshot)
-PYTHONPATH=. uv run --group bench tools/cli.py bench real --dataset liu4k --family ArUcoMip36h12 --no-sharpening
+cargo xtask data fetch tumvi
+cargo xtask sota all tumvi
 ```
 
-The scorer mirrors aruco_nano's `testperf.cpp`: for each detection, the first unmatched GT marker with
-the same id and a centre distance `<= 10 px` makes it a TP, otherwise it is a FP; `FN = GT - TP`. The
-10 px radius is the Liu4K-specific `LIU4K_MATCH_THRESHOLD_PX` (`tools/bench/liu4k.py`); the repo-wide
-`MATCH_DISTANCE_THRESHOLD_PX` is untouched. Results and analysis:
-[real-image competitiveness snapshot](benchmarking/liu4k_euroc_sota_20261001.md).
+`cargo xtask data fetch tumvi` downloads `dataset-calib-cam1_512_16.tar` (~306 MB)
+from TUM into `tests/data/tumvi/` (gitignored), verifies its md5
+(`7a90893513eda0d345ef3ae032302614`), extracts it and deletes the archive. The
+data is never committed, never packaged in wheels or sdist, and never
+republished in converted form.
 
-**Corner error.** `bench real --dataset liu4k` does not report it. `cargo xtask sota run liu4k`
-does: detections are paired with GT markers by id, the GT corner winding (opposite to
-Locus/OpenCV) is remapped by one fixed relabelling, the error stays order-preserving, and the
-judged cell is the **debiased** median on tags every detector found (each detector's mean radial
-offset is removed and reported separately). Current numbers:
-[2026-10-04 scoreboard](benchmarking/sota_scoreboard_20261004.md).
-
-`cargo xtask data fetch liu4k` downloads `liu4k.zip` (about 4 GB) from Zenodo into
-`tests/data/liu4k/` (gitignored), verifies its md5 (`e8fafe5444a9e346f25123151ef1a699`, from the
-Zenodo record), extracts it and deletes the archive; the bench CLI fetches it the same way on
-first use. The data is never committed, never packaged in wheels or sdist, and never republished
-in converted form.
-
-**Attribution and license.** Dataset: Muñoz-Salinas, R., *Liu4K dataset employed for Aruco_Nano
-paper*, Zenodo, 2026, [doi:10.5281/zenodo.18667018](https://doi.org/10.5281/zenodo.18667018),
-licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/legalcode). Locus reads the
-files unmodified; any published result derived from them must credit the author, cite the DOI,
-link the license and indicate changes. The record's free-text `copyright` field also reads
-"CC0 License"; we apply the CC BY 4.0 attribution terms regardless. Funded by
-PID2023-147296NB-I00 (Ministerio de Ciencia, Innovacion y Universidades). The dataset's authors
-also ask users of aruco_nano to cite: R. Muñoz-Salinas, F. J. Romero-Ramirez, S. Garrido-Jurado,
-"ArUco Nano: a simpler, faster, and more reliable fiducial marker detector" (2026);
+**Attribution and license.** Dataset: Schubert et al., *The TUM VI Benchmark for
+Evaluating Visual-Inertial Odometry*, IROS 2018,
+[doi:10.1109/IROS.2018.8593419](https://doi.org/10.1109/IROS.2018.8593419),
+licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/legalcode).
 S. Garrido-Jurado et al., "Automatic generation and detection of highly reliable fiducial markers
 under occlusion", Pattern Recognition, 2014; F. J. Romero-Ramirez et al., "Speeded up detection of
 squared fiducial markers", Image and Vision Computing, 2018. Any benchmark report on this dataset

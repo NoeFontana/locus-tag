@@ -23,7 +23,7 @@ def _write_manifest(tmp_path: Path, body: str) -> Path:
 
 def test_shipped_manifest_is_valid_and_pinned() -> None:
     m = dsm.load_manifest()
-    assert {"hub", "icra2020-forward", "euroc", "liu4k"} <= set(m)
+    assert {"hub", "icra2020-forward", "euroc", "tumvi"} <= set(m)
     for ds in m.values():
         assert ds.pin, f"{ds.name} has no pin"
         assert ds.license, f"{ds.name} has no license"
@@ -40,12 +40,12 @@ def test_shipped_manifest_is_valid_and_pinned() -> None:
             "40-char",
         ),
         (
-            'kind = "url-zip"\nurl = "https://e/x.zip"\nready = ["x"]\ndest = "tests/data/x"\n'
+            'kind = "url-archive"\nurl = "https://e/x.zip"\nready = ["x"]\ndest = "tests/data/x"\n'
             'license = "MIT"',
             "md5",
         ),
         (
-            'kind = "url-zip"\nurl = "https://e/x.zip"\nmd5 = "0"\nready = ["x"]\n'
+            'kind = "url-archive"\nurl = "https://e/x.zip"\nmd5 = "0"\nready = ["x"]\n'
             'dest = "/etc/x"\nlicense = "MIT"',
             "tests/data",
         ),
@@ -56,7 +56,7 @@ def test_manifest_validation_rejects(tmp_path: Path, entry: str, msg: str) -> No
         dsm.load_manifest(_write_manifest(tmp_path, f"[bad]\n{entry}\n"))
 
 
-# ── url-zip ──────────────────────────────────────────────────────────────────
+# ── url-archive ──────────────────────────────────────────────────────────────
 
 
 def _zip_bytes(members: dict[str, bytes]) -> bytes:
@@ -67,18 +67,30 @@ def _zip_bytes(members: dict[str, bytes]) -> bytes:
     return buf.getvalue()
 
 
-def _url_manifest(tmp_path: Path, payload: bytes, md5: str | None = None) -> dict[str, dsm.Dataset]:
+def _tar_bytes(members: dict[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tf:
+        for name, data in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def _url_manifest(
+    tmp_path: Path, payload: bytes, md5: str | None = None, filename: str = "toy.zip"
+) -> dict[str, dsm.Dataset]:
     md5 = md5 or hashlib.md5(payload, usedforsecurity=False).hexdigest()
     return dsm.load_manifest(
         _write_manifest(
             tmp_path,
-            f'[toy]\nkind = "url-zip"\nurl = "https://example.invalid/toy.zip"\nmd5 = "{md5}"\n'
-            'ready = ["toy"]\ndest = "tests/data/toy"\nlicense = "MIT"\n',
+            f'[toy]\nkind = "url-archive"\nurl = "https://example.invalid/{filename}"\n'
+            f'md5 = "{md5}"\nready = ["toy"]\ndest = "tests/data/toy"\nlicense = "MIT"\n',
         )
     )
 
 
-def test_url_zip_fetch_is_idempotent_and_stamped(tmp_path: Path) -> None:
+def test_url_archive_fetch_is_idempotent_and_stamped(tmp_path: Path) -> None:
     payload = _zip_bytes({"toy/a.txt": b"hello"})
     m = _url_manifest(tmp_path, payload)
     dest = tmp_path / "out"
@@ -92,7 +104,21 @@ def test_url_zip_fetch_is_idempotent_and_stamped(tmp_path: Path) -> None:
     assert json.loads((out / dsm.STAMP).read_text())["toy"]["pin"] == m["toy"].pin
 
 
-def test_url_zip_md5_mismatch_raises_and_cleans_up(tmp_path: Path) -> None:
+def test_url_archive_tar_fetch_and_reuse(tmp_path: Path) -> None:
+    payload = _tar_bytes({"toy/b.txt": b"fisheye"})
+    m = _url_manifest(tmp_path, payload, filename="dataset-toy.tar")
+    dest = tmp_path / "out"
+    dest.mkdir()
+    (dest / "dataset-toy.tar").write_bytes(payload)
+    with patch("urllib.request.urlopen") as op:
+        out = dsm.fetch("toy", dest=dest, manifest=m)
+    op.assert_not_called()
+    assert (out / "toy" / "b.txt").read_bytes() == b"fisheye"
+    assert not (out / "dataset-toy.tar").exists()
+    assert json.loads((out / dsm.STAMP).read_text())["toy"]["pin"] == m["toy"].pin
+
+
+def test_url_archive_md5_mismatch_raises_and_cleans_up(tmp_path: Path) -> None:
     payload = _zip_bytes({"toy/a.txt": b"hello"})
     m = _url_manifest(tmp_path, payload, md5="0" * 32)
     dest = tmp_path / "out"
@@ -104,7 +130,7 @@ def test_url_zip_md5_mismatch_raises_and_cleans_up(tmp_path: Path) -> None:
     assert list(dest.iterdir()) == []
 
 
-def test_url_zip_reuses_verified_archive(tmp_path: Path) -> None:
+def test_url_archive_reuses_verified_archive(tmp_path: Path) -> None:
     payload = _zip_bytes({"toy/a.txt": b"hello"})
     m = _url_manifest(tmp_path, payload)
     dest = tmp_path / "out"
@@ -269,9 +295,9 @@ def test_verify_exit_code_follows_status(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(
         dsm, "verify", lambda n, m: [dsm.Issue("x", "unstamped", "says 'stale' in prose")]
     )
-    assert dsm.main(["verify", "liu4k"]) == 0
+    assert dsm.main(["verify", "tumvi"]) == 0
     monkeypatch.setattr(dsm, "verify", lambda n, m: [dsm.Issue("x", "stale", "says 'unstamped'")])
-    assert dsm.main(["verify", "liu4k"]) == 1
+    assert dsm.main(["verify", "tumvi"]) == 1
 
 
 # ── bench prepare ────────────────────────────────────────────────────────────

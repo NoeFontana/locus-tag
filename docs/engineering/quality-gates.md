@@ -125,7 +125,7 @@ scoreboard — are checked with `cargo xtask sota` against the pinned references
 ```bash
 cargo xtask sota setup                                # once
 cargo xtask sota run euroc --jobs 4 --stride 2        # quick accuracy-only pass
-cargo xtask sota all liu4k                            # fetch, run, score, report
+cargo xtask sota all tumvi                            # fetch, run, score, report
 cargo xtask sota scoreboard                           # win table over every scored benchmark
 ```
 

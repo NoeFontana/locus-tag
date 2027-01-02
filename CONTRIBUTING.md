@@ -75,7 +75,7 @@ Published comparisons (OpenCV, aruco_nano, AprilTag 3) come from
 
 ```bash
 cargo xtask sota setup            # once: build OpenCV + aruco_nano + runner
-cargo xtask sota all liu4k        # fetch, run, score, report
+cargo xtask sota all tumvi        # fetch, run, score, report
 cargo xtask sota scoreboard       # win table over every scored benchmark
 ```
 
