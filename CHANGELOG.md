@@ -5,49 +5,6 @@ loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
-## [0.12.0] - 2027-01-02
-
-### Breaking
-
-- **Python 3.11+ required (`abi3-py311` wheels).** Dropped EOL Python 3.10 support
-  (`requires-python = ">=3.11"`). Prebuilt wheels now target `abi3-py311`.
-- **Removed unused `viz` feature from `locus-core`.** Dropped the unreferenced optional
-  `rerun = "0.20"` dependency and `viz` feature flag from `crates/locus-core` (and unused
-  `bumpalo`/`nalgebra` dependencies from `crates/locus-py`).
-
-### Changed
-
-- Package metadata declares its licence as the SPDX expression `MIT OR Apache-2.0` (PEP 639),
-  replacing the deprecated licence table and classifiers. Building from source now needs
-  `maturin>=1.9.2`.
-- **Documentation overhaul.** Migrated the docs site from MkDocs Material to Zensical, split
-  and modernized the Python API reference (`Detector`, `Configuration`, `Results & Telemetry`,
-  `Boards`, `Camera & Enums`), and streamlined `README.md`, the landing page, and how-to
-  guides.
-- **Benchmarking.** Replaced the Liu4K dataset with the TUM-VI `calib-cam1` 195°
-  Kannala–Brandt fisheye calibration sequence (CC BY 4.0), adding exact Newton–Raphson
-  Kannala–Brandt inversion to the GT-free board SOTA scorer, 16-bit PNG support, and
-  published TUM-VI results in `docs/explanation/performance.md`.
-- **CI.** Eliminated redundant Rust compilations, enabled stub-gen caching, and parallelized
-  PR CI jobs (release wheel builds retain full LTO).
-
-### Security
-
-- Removing the unused `rerun 0.20` dependency tree from `locus-core` eliminated
-  `rustls-webpki` (`GHSA-82j2-j2ch-gfr8`) and all remaining `Cargo.lock` Dependabot
-  advisories.
-- Development, benchmark, and docs environments (`uv.lock`): patched `pyarrow` (`>=26.0.1`,
-  `GHSA-9v8h-qqgm-4m35`), `filelock` (`>=4.3.0`), and `pymdown-extensions` (`>=14.0.1`,
-  `GHSA-c48q-f8xx-rh7r`, `GHSA-6p96-vxh5-5pg4`). Nothing in the published wheel is affected
-  by those Python tooling advisories.
-
-### Dependencies
-
-- Updated Rust lockfile (`tracing` 0.1.45, `tracing-subscriber` 0.3.24, `rand` 0.10.5,
-  `walkdir` 3.1.1) and Python dev/bench/docs lockfile (`numpy`, `matplotlib`, `polars`,
-  `typer`, `ruff`, `huggingface-hub`, `rerun-sdk`, `mkdocstrings-python`). Removed unused dev
-  dependencies (`pytest-cov`, `types-requests`, `types-setuptools`).
-
 ## [0.11.1] - 2026-12-13
 
 ### Changed
@@ -209,6 +166,7 @@ loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 Full per-release notes live under [`docs/changelogs/`](docs/changelogs/index.md).
 
+- [0.12.0](docs/changelogs/v0.12.0.md) - 2027-01-02
 - [0.11.2](docs/changelogs/v0.11.2.md) - 2026-12-22
 - [0.11.0](docs/changelogs/v0.11.0.md) - 2026-11-09
 - [0.10.0](docs/changelogs/v0.10.0.md) - 2026-10-13

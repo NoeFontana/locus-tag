@@ -39,6 +39,7 @@ nav = [
   ] },
   { "Changelog" = [
     { "Overview" = "changelogs/index.md" },
+    { "v0.12.0" = "changelogs/v0.12.0.md" },
     { "v0.11.2" = "changelogs/v0.11.2.md" },
     { "v0.11.0" = "changelogs/v0.11.0.md" },
     { "v0.10.0" = "changelogs/v0.10.0.md" },
