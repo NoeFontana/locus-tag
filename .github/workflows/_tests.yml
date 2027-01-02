@@ -15,6 +15,9 @@ env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
   TRACY_NO_INVARIANT_CHECK: "1"
+  # Disable LTO for PR test/wheel builds (release.yml keeps full LTO + codegen-units=1).
+  CARGO_PROFILE_RELEASE_LTO: "false"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
 
 permissions:
   contents: read
@@ -31,22 +34,22 @@ jobs:
         uses: ./.github/actions/setup-toolchain
         with:
           python-version: ${{ env.DEFAULT_PYTHON }}
-          enable-rust-cache: 'false'
+          enable-rust: 'false'
 
       - name: Check uv.lock
         run: uv lock --check
 
       - name: Run dictionary validation
         run: |
-          uv run --frozen --with jsonschema --with pydantic python tools/cli.py validate-dicts \
+          uv run --frozen --no-project --with jsonschema --with pydantic --with typer python tools/cli.py validate-dicts \
             --schema crates/locus-core/tests/schemas/dictionary.schema.json \
             crates/locus-core/data/dictionaries/*.json
 
       - name: Ruff Check & Format
         run: |
-          uv sync --frozen --only-group lint
-          uv run ruff check .
-          uv run ruff format --check .
+          uv sync --frozen --only-group lint --no-install-project
+          uv run --no-sync ruff check .
+          uv run --no-sync ruff format --check .
 
   type-check-python:
     name: Type Check Python (basedpyright)
@@ -59,13 +62,13 @@ jobs:
         uses: ./.github/actions/setup-toolchain
         with:
           python-version: ${{ env.DEFAULT_PYTHON }}
-          enable-rust-cache: 'false'
+          enable-rust: 'false'
 
       - name: Install Python deps
-        run: uv sync --frozen --group types --group bench --group etl --group docs
+        run: uv sync --frozen --group types --group bench --group etl --group docs --no-install-project
 
       - name: Run basedpyright
-        run: uv run --frozen basedpyright
+        run: uv run --no-sync basedpyright
 
   rust-checks:
     name: Rust Lint & Test
@@ -130,17 +133,17 @@ jobs:
       # renderer), and `--all-features` would also enable `tracy`, whose client aborts a
       # test binary on hosts without an invariant TSC. No `regression_*` binary has ever
       # run under `--all-features` here, so this step should not be the one to find out.
+      # Both release steps share one non-LTO feature set (`bench-internals,non_rectified`)
+      # so Cargo compiles and links the release dependency graph once instead of twice.
+      # `tracy` and other features remain covered by clippy, nextest, doc-tests, aarch64,
+      # and rustdoc (`--all-features`).
       - name: Synthetic Distortion Acceptance (no datasets)
         run: cargo test --release --features bench-internals,non_rectified --test regression_straight_space
 
       - name: Verify Snapshot Parity
-        # CI fetches no datasets (they are GBs and some need a token), so the dataset-backed
-        # suites cannot be gates here. They are gates locally — see `docs/engineering/
-        # quality-gates.md` — and this variable is the declaration that they are not gates in
-        # this job, rather than a silent early return inside each test.
         env:
           LOCUS_ALLOW_MISSING_DATASETS: 1
-        run: cargo insta test --release --all-features --features bench-internals --check
+        run: cargo insta test --release --features bench-internals,non_rectified --check
 
   # Independent of the host test build — split out so it runs in parallel
   # with `rust-checks` rather than extending its serial chain. Both legs
@@ -186,7 +189,6 @@ jobs:
   # of running their own `maturin develop` per matrix leg.
   build-wheel:
     name: Build wheel (abi3)
-    needs: validate-project
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -200,8 +202,8 @@ jobs:
 
       - name: Build wheel
         run: |
-          uv sync --frozen --group dev
-          uv run maturin build --release --manifest-path crates/locus-py/Cargo.toml --out dist
+          uv sync --frozen --group dev --no-install-project
+          uv run --no-sync maturin build --profile pyext --manifest-path crates/locus-py/Cargo.toml --out dist
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -211,7 +213,7 @@ jobs:
 
   test-python:
     name: Test Python (${{ matrix.python-version }})
-    needs: [build-wheel, rust-checks]
+    needs: [build-wheel]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -225,7 +227,7 @@ jobs:
         uses: ./.github/actions/setup-toolchain
         with:
           python-version: ${{ matrix.python-version }}
-          enable-rust-cache: 'false'
+          enable-rust: 'false'
 
       - name: Install Python test deps (no rust build)
         run: uv sync --frozen --group dev --group bench --no-install-project
@@ -244,7 +246,6 @@ jobs:
 
   source-build-unrectified:
     name: Source Install (non_rectified)
-    needs: [validate-project, rust-checks]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -258,7 +259,7 @@ jobs:
 
       - name: Build sdist
         run: |
-          uv sync --frozen --group dev
+          uv sync --frozen --group dev --no-install-project
           uv build --sdist --out-dir dist
 
       - name: Install sdist with non_rectified feature
@@ -298,7 +299,7 @@ jobs:
 
   schema-parity:
     name: Profile Schema & Stub Parity
-    needs: [validate-project, build-wheel]
+    needs: [build-wheel]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -308,7 +309,8 @@ jobs:
         uses: ./.github/actions/setup-toolchain
         with:
           python-version: ${{ env.DEFAULT_PYTHON }}
-          enable-rust-cache: 'false'
+          enable-rust-cache: 'true'
+          cache-key: stub-gen
 
       - name: Install Python deps (no rust build)
         run: uv sync --frozen --group dev --no-install-project
@@ -370,7 +372,6 @@ jobs:
 
   robustness-testing:
     name: Robustness Testing (Proptest)
-    needs: rust-checks
     runs-on: ubuntu-latest
     timeout-minutes: 30
     continue-on-error: true
@@ -385,10 +386,11 @@ jobs:
 
       - name: Run Robustness Suite
         run: |
-          cargo test --test robustness_pipeline --all-features
-          cargo test --test robustness_threshold --all-features
-          cargo test --test robustness_geometry --all-features
-          cargo test --test robustness_decoder --all-features
-          cargo test --test robustness_concurrency --all-features
-          cargo test --test robustness_memory --all-features
-          cargo test --test robustness_api --all-features
+          cargo test --all-features \
+            --test robustness_pipeline \
+            --test robustness_threshold \
+            --test robustness_geometry \
+            --test robustness_decoder \
+            --test robustness_concurrency \
+            --test robustness_memory \
+            --test robustness_api

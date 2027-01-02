@@ -45,16 +45,16 @@ jobs:
           cache-key: docs
 
       - name: Install dependencies
-        run: uv sync --locked --group docs --group dev
+        run: uv sync --locked --group docs --group dev --no-install-project
 
       - name: Build extension
-        run: uv run maturin develop --manifest-path crates/locus-py/Cargo.toml
+        run: uv run --no-sync maturin develop --profile pyext --manifest-path crates/locus-py/Cargo.toml
 
       - name: Check docs nav
-        run: uv run python tools/docs/check_nav.py
+        run: uv run --no-sync python tools/docs/check_nav.py
 
       - name: Build Zensical (strict)
-        run: uv run zensical build --strict --clean
+        run: uv run --no-sync zensical build --strict --clean
 
   spell:
     name: codespell
@@ -114,9 +114,10 @@ jobs:
           python-version: '3.12'
           cache-key: docs-deploy
       - name: Install dependencies
-        run: uv sync --locked --group docs --group dev
+        run: uv sync --locked --group docs --group dev --no-install-project
+
       - name: Build extension
-        run: uv run maturin develop --manifest-path crates/locus-py/Cargo.toml
+        run: uv run --no-sync maturin develop --profile pyext --manifest-path crates/locus-py/Cargo.toml
       - name: Configure git identity
         run: |
           git config user.name "github-actions[bot]"
