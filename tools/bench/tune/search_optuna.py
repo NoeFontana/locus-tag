@@ -21,7 +21,7 @@ from typing import Any
 # ``try`` in ``search.iter_param_draws`` and becomes the friendly "install the
 # [tune] extra" message. A lazy import would defer the error to iteration, past
 # that try, and leak a raw ImportError.
-import optuna  # optional [tune] extra
+import optuna  # pyright: ignore[reportMissingImports]  # optional [tune] extra
 
 from tools.bench.tune.space import SearchSpace
 
