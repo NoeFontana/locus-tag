@@ -1,43 +1,9 @@
 # Locus
 
-A production-grade, memory-safe fiducial-marker detector for robotics,
-autonomous vehicles, and perception engineering. Locus detects
-**AprilTag**, **ArUco**, **AprilGrid**, and **ChArUco** markers and
-boards — implemented in Rust with zero-copy Python bindings via
-PyO3 (abi3).
+Fast AprilTag, ArUco, AprilGrid, and ChArUco detection in Rust with zero-copy NumPy bindings for Python. Detection releases the GIL and uses per-frame arena memory instead of heap allocation in `detect()`.
 
-!!! warning "Experimental status"
-    API is subject to breaking changes until 1.0.0 ships. The main
-    workstreams toward 1.0.0 are reducing the API surface and
-    broadening validation on real-camera data (EuRoC and Liu4K are
-    benchmarked today). Until then, this library
-    isn't recommended for production systems. Distortion-model
-    support is experimental and requires a ground-up redesign.
-
-## At a glance
-
-- **Zero-copy ingestion** — NumPy arrays accessed via the Python
-  Buffer Protocol; the FFI boundary releases the GIL during
-  `detect()`.
-- **Arena-allocated hot path** — `bumpalo`-backed per-frame
-  allocator; zero system-allocator calls in the detection loop.
-- **SoA results** — `DetectionBatch` exposes parallel NumPy arrays
-  for IDs, corners, and poses; cache-conscious and vectorizable.
-- **OpenCV parity** — tag layout, bit ordering, and canonical
-  orientation follow `cv2.aruco` conventions for ecosystem
-  interoperability.
-- **6-DOF pose recovery** — IPPE-Square seed refined by weighted
-  Levenberg-Marquardt with per-corner uncertainty.
-- **Validated on real and rendered data** — against pinned OpenCV
-  4.10 and aruco_nano (`cargo xtask sota`, 2026-11-09): on the EuRoC
-  `cam_april` real-camera AprilGrid sequence, `standard` decodes
-  92.1 % of markers (best reference 57.2 %) at 100.0 % precision,
-  with a leave-one-out corner error of 0.258 px (reference 0.520 px);
-  on the render-tag suites its debiased corner error is ≈ 0.06 px
-  (references ≈ 0.23 px). Liu4K recall (45 % vs aruco_nano's 66 %) is
-  an open gap. See [Performance](explanation/performance.md).
-- **Cross-platform wheels** — Linux (manylinux + musllinux × x86_64
-  + aarch64), macOS (x86_64 + aarch64), Windows x64.
+!!! warning "Pre-1.0 status"
+    The API may break before `1.0.0`, and distortion-model support is slated for a redesign. Don't rely on API stability yet.
 
 ## Install
 
@@ -45,10 +11,7 @@ PyO3 (abi3).
 pip install locus-tag
 ```
 
-The PyPI wheel is built for **rectified (pinhole)** imagery. For
-Brown-Conrady or Kannala-Brandt distortion models, build from
-source with the `non_rectified` feature — see
-[Install with distortion support](how-to/install-with-distortion.md).
+Prebuilt wheels target rectified (pinhole) cameras. For Brown–Conrady or Kannala–Brandt distortion, see [Install with distortion support](how-to/install-with-distortion.md).
 
 ## Quick start
 
@@ -60,47 +23,22 @@ img = cv2.imread("tags.jpg", cv2.IMREAD_GRAYSCALE)
 detector = locus.Detector(families=[locus.TagFamily.AprilTag36h11])
 
 batch = detector.detect(img)
-print(batch.ids)  # (N,)
-print(batch.corners.shape)  # (N, 4, 2)
+print(batch.ids)  # (N,) int32
+print(batch.corners.shape)  # (N, 4, 2) float32
+
+# Optional 6-DOF pose (meters)
+intrinsics = locus.CameraIntrinsics(fx=800.0, fy=800.0, cx=640.0, cy=360.0)
+batch = detector.detect(img, intrinsics=intrinsics, tag_size=0.10)
+if batch.poses is not None:
+    print(batch.poses[0])  # [tx, ty, tz, qw, qx, qy, qz]
 ```
 
-Pass `intrinsics` and `tag_size` to recover full 6-DOF poses.
-The [Detection guide](tutorials/guide.md) walks through the full
-configure → detect → solve flow.
+## Where to go next
 
-## Where to next
-
-### Tutorials
-Hands-on, end-to-end walkthroughs for first-time users.
-
-- [Detection guide](tutorials/guide.md) — install, configure,
-  detect, and recover 6-DOF poses.
-
-### How-To guides
-Targeted recipes for specific tasks.
-
-- [Add a custom dictionary](how-to/add_dictionary.md)
-- [Debug with Rerun](how-to/debug_with_rerun.md)
-- [Concurrent detection](how-to/concurrent_detection.md)
-- [Install with distortion support](how-to/install-with-distortion.md)
-- [Tune detectors and compare against other libraries](how-to/tune_and_compare.md)
-- [Compare detectors per image](how-to/per_instance_comparison.md)
-
-### Explanation
-Architecture, algorithms, and conventions — the *why* behind the
-code.
-
-- [System architecture](explanation/architecture.md)
-- [Detection pipeline](explanation/pipeline.md)
-- [Memory model (SoA / arena / FFI)](explanation/memory_model.md)
-- [Algorithms](explanation/algorithms.md)
-- [Coordinate conventions](explanation/coordinates.md)
-- [Performance](explanation/performance.md) — current results against OpenCV and aruco_nano on real (EuRoC, Liu4K) and rendered data.
-
-### Reference
-Generated API documentation.
-
-- [Python API](reference/api.md)
-
-### Migration
-- [Config refactor (0.5.0+)](migration/config-refactor.md)
+| Section | What's inside |
+| :--- | :--- |
+| [User guide](tutorials/guide.md) | Profiles, nested configuration, and pose estimation |
+| [How-to guides](how-to/concurrent_detection.md) | Concurrent batching, Rerun debugging, distortion builds, custom dictionaries |
+| [Python API reference](reference/api.md) | Complete `locus` reference generated from docstrings |
+| [Rust API reference (docs.rs)](https://docs.rs/locus-core) | `locus-core` crate documentation for Rust callers |
+| [Explanation & benchmarks](explanation/performance.md) | Architecture, pipeline, coordinates, memory model, and benchmark results |

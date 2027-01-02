@@ -48,6 +48,10 @@ python-source = "crates/locus-py"
 manifest-path = "crates/locus-py/Cargo.toml"
 include = ["crates/locus-core/data/**/*", "LICENSE-APACHE", "LICENSE-MIT"]
 
+[tool.uv.sources]
+# Zensical's fork of mike, until Zensical has native versioning. Not on PyPI.
+mike = { git = "https://github.com/squidfunk/mike", tag = "2.2.0+zensical-0.1.2" }
+
 [tool.uv]
 # Security floors for transitive deps (Dependabot advisories); not direct deps.
 constraint-dependencies = ["filelock>=4.3.0"]
@@ -132,15 +136,9 @@ bench = [
     "polars>=2.0",
 ]
 docs = [
-    "mkdocs>=1.5.0,<2",
-    "mkdocs-material>=9.5.0",
-    # Transitive via mkdocs-material; floored for GHSA-c48q-f8xx-rh7r and GHSA-6p96-vxh5-5pg4.
-    "pymdown-extensions>=14.0.1; python_full_version >= '3.11.5'",
-    # mkdocstrings below 1.0.7 (the last line for older interpreters) breaks on pymdown-extensions 12+.
-    "pymdown-extensions<12; python_full_version < '3.11.5'",
-    "mkdocstrings[python]>=0.24.0",
-    "mkdocstrings>=1.0.7; python_full_version >= '3.11.5'",
-    "mike>=2.1",
+    "zensical>=0.1.7",
+    "mkdocstrings-python>=2.0.0",
+    "mike",
     "codespell>=2.2",
 ]
 etl = [

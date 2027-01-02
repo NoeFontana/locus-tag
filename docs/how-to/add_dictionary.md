@@ -1,30 +1,18 @@
-# How-to: Add a custom fiducial dictionary
+# Add a custom dictionary
 
-This guide walks you through registering a new tag family in Locus.
+Tag families are compiled into the wheel at build time—there is no runtime `register_family()` call. If you only need one of the shipped families in `locus.TagFamily`, pass it directly to `Detector`. Otherwise, add a dictionary JSON file, wire the variant into five places, and rebuild.
 
-> **Heads-up: this is a build-time procedure.** The set of tag families is
-> compiled into the wheel — there is no `Detector.register_family(...)` runtime
-> hook. Adding a family means editing the source and rebuilding `locus-core`.
-> If all you need is one of the *already-shipped* families (the
-> `locus.TagFamily` enum), use it directly and skip this guide.
+## 1. Pick your path
 
----
+| Goal | Steps |
+| :--- | :--- |
+| Use a shipped family (e.g. `ArUco6x6_250`) | Pass `locus.TagFamily.*` directly. Done. |
+| Add an OpenCV preset not shipped yet (e.g. `DICT_5X5_50`) | Run `extract_opencv.py`, then follow steps 2–4. |
+| Add a custom code table | Author the JSON IR by hand, then follow steps 2–4. |
 
-## 1. Decide which path you need
+## 2. Create the dictionary JSON
 
-| Goal | What to do |
-| --- | --- |
-| Use a different ArUco preset Locus already ships (e.g. `ArUco6x6_250`). | Pass the matching `locus.TagFamily.*` enum value. No code changes. |
-| Use an OpenCV ArUco preset Locus does **not** ship (e.g. `DICT_5X5_50`). | Run `extract_opencv.py` to generate the JSON IR, then register a new variant (steps 2 + 3). |
-| Use a wholly custom code table you generated yourself (e.g. an STag dictionary, a private codeword set). | Author the JSON IR by hand, then register a new variant (steps 2 + 3). |
-
----
-
-## 2. Provide the dictionary JSON
-
-Locus consumes a small intermediate representation (IR). Each shipped
-dictionary lives at `crates/locus-core/data/dictionaries/*.json` and looks
-like this:
+Shipped dictionaries live in `crates/locus-core/data/dictionaries/*.json`:
 
 ```json
 {
@@ -33,60 +21,43 @@ like this:
   "dictionary_size": 50,
   "canonical_sampling_points": [
     [-0.5, -0.5], [-0.1667, -0.5], [0.1667, -0.5], [0.5, -0.5],
-    [-0.5, -0.1667], [-0.1667, -0.1667], ...
+    [-0.5, -0.1667], [-0.1667, -0.1667]
   ],
-  "base_codes": ["0xAB12C0...", "0x4D8E70...", "..."]
+  "base_codes": ["0xAB12C0...", "0x4D8E70..."]
 }
 ```
 
 | Field | Meaning |
-| --- | --- |
-| `payload_length` | Number of payload bits (e.g. `16` for a 4×4 grid, `36` for a 6×6 grid, `49` for 7×7). |
-| `minimum_hamming_distance` | Minimum Hamming distance between any two codes in the dictionary. Used by the decoder's tolerance gate. |
-| `dictionary_size` | Number of distinct codes (i.e. `len(base_codes)`). |
-| `canonical_sampling_points` | Bit-cell centres in tag-local coordinates `[-1, 1]`, **row-major**. The square `[-1, 1]` covers the *full* tag including its 1-cell-wide border. The list length must equal `payload_length`. |
-| `base_codes` | One hex bit-string per tag, rotation 0 (the canonical orientation). The build script computes the other three rotations automatically. |
+| :--- | :--- |
+| `payload_length` | Number of payload bits (`16` for 4×4, `36` for 6×6, `49` for 7×7). |
+| `minimum_hamming_distance` | Minimum Hamming distance between any two codes. |
+| `dictionary_size` | Number of codes (`len(base_codes)`). |
+| `canonical_sampling_points` | Row-major bit-cell centers in `[-1, 1]` including the 1-cell border. Length must equal `payload_length`. |
+| `base_codes` | Hex bit-strings at rotation 0. `build.rs` generates the other three rotations. |
 
-### Generating from an OpenCV preset
-
-`examples/dictionary_generation/extract_opencv.py` does this for you for any
-dictionary in `cv2.aruco`:
+### From OpenCV
 
 ```bash
 uv run examples/dictionary_generation/extract_opencv.py --dict DICT_5X5_50
 ```
 
-The script writes the JSON to `crates/locus-core/data/dictionaries/dict_5x5_50.json`.
-See the script's [README](https://github.com/NoeFontana/locus-tag/blob/main/examples/dictionary_generation/README.md)
-for the full list of supported presets.
+This writes `crates/locus-core/data/dictionaries/dict_5x5_50.json`. See the script's [README](https://github.com/NoeFontana/locus-tag/blob/main/examples/dictionary_generation/README.md) for supported presets.
 
-### Authoring by hand
+### By hand
 
-If your codes don't come from OpenCV, hand-author a JSON file matching the
-schema above. Use one of the shipped files (e.g. `dict_4x4_50.json`) as a
-template, and pay particular attention to:
+Copy an existing file such as `dict_4x4_50.json` and check three details:
 
-- **Bit ordering.** The bit at index `i` of a code corresponds to the cell at
-  `canonical_sampling_points[i]`. Locus follows OpenCV's row-major convention
-  (left-to-right, top-to-bottom).
-- **Sampling-point space.** Coordinates are in `[-1, 1]` and include the
-  border, *not* `[-0.5, 0.5]` over data bits only. For a `D × D` data grid the
-  full tag is `(D+2) × (D+2)`; bit-cell centres are at
-  `((x + 1.5) · 2 / (D+2) - 1, (y + 1.5) · 2 / (D+2) - 1)` for
-  `x, y ∈ [0, D)`.
-- **Dictionary size.** Keep this in sync with `len(base_codes)` —
-  `build.rs` does not validate it for you.
+- **Bit order:** bit `i` corresponds to `canonical_sampling_points[i]` (row-major, left-to-right, top-to-bottom).
+- **Sampling space:** coordinates span `[-1, 1]` including the border. For a `D × D` data grid, cell centers are `((x + 1.5) * 2 / (D + 2) - 1, (y + 1.5) * 2 / (D + 2) - 1)` for `x, y ∈ [0, D)`.
+- **Consistency:** keep `dictionary_size == len(base_codes)` and `payload_length == len(canonical_sampling_points)`.
 
----
+## 3. Register the variant
 
-## 3. Register the family in the source tree
+Update these five files in lockstep.
 
-Five files name the family explicitly. All five must be updated in lock-step
-or the build will fail.
+### 3.1 `crates/locus-core/build.rs`
 
-### 3.1 Add the `FAMILY_MAPPING` row
-
-`crates/locus-core/build.rs`:
+Add `(enum_variant, json_stem, grid_dim)` to `FAMILY_MAPPING`:
 
 ```rust
 const FAMILY_MAPPING: &[(&str, &str, usize)] = &[
@@ -95,18 +66,14 @@ const FAMILY_MAPPING: &[(&str, &str, usize)] = &[
     ("ArUco4x4_50",   "dict_4x4_50",  4),
     ("ArUco4x4_100",  "dict_4x4_100", 4),
     ("ArUco6x6_250",  "dict_6x6_250", 6),
-    ("ArUco5x5_50",   "dict_5x5_50",  5),  // ← add me
+    ("ArUcoMip36h12", "dict_aruco_mip_36h12", 6),
+    ("ArUco5x5_50",   "dict_5x5_50",  5),  // new
 ];
 ```
 
-The tuple is `(enum-variant-name, JSON-file-stem, grid-dimension)`. The build
-script reads the matching JSON, computes all four rotations and the
-Multi-Index Hashing tables, and codegens a `&'static DICT_<NAME>: TagDictionary`
-into `OUT_DIR/dictionaries.rs`.
+### 3.2 `crates/locus-core/src/config.rs`
 
-### 3.2 Add the enum variant
-
-`crates/locus-core/src/config.rs` (the `TagFamily` enum, `pub enum TagFamily`):
+Add the variant to `pub enum TagFamily` and `TagFamily::all()`:
 
 ```rust
 pub enum TagFamily {
@@ -115,90 +82,61 @@ pub enum TagFamily {
     ArUco4x4_50,
     ArUco4x4_100,
     ArUco6x6_250,
-    ArUco5x5_50,  // ← add me
+    ArUcoMip36h12,
+    ArUco5x5_50,  // new
 }
 ```
 
-Also add the same variant to `TagFamily::all()` in the same file so iteration
-helpers see it.
+### 3.3 `crates/locus-core/src/dictionaries.rs`
 
-### 3.3 Wire the dictionary lookup
-
-`crates/locus-core/src/dictionaries.rs`, `get_dictionary`:
+Wire the generated static in `get_dictionary`:
 
 ```rust
-pub fn get_dictionary(family: TagFamily) -> &'static TagDictionary {
+pub fn get_dictionary(family: crate::config::TagFamily) -> &'static TagDictionary {
     match family {
-        TagFamily::AprilTag16h5  => &DICT_APRILTAG16H5,
-        TagFamily::AprilTag36h11 => &DICT_APRILTAG36H11,
-        TagFamily::ArUco4x4_50   => &DICT_ARUCO4X4_50,
-        TagFamily::ArUco4x4_100  => &DICT_ARUCO4X4_100,
-        TagFamily::ArUco6x6_250  => &DICT_ARUCO6X6_250,
-        TagFamily::ArUco5x5_50   => &DICT_ARUCO5X5_50,  // ← add me
+        crate::config::TagFamily::AprilTag16h5 => &DICT_APRILTAG16H5,
+        crate::config::TagFamily::AprilTag36h11 => &DICT_APRILTAG36H11,
+        crate::config::TagFamily::ArUco4x4_50 => &DICT_ARUCO4X4_50,
+        crate::config::TagFamily::ArUco4x4_100 => &DICT_ARUCO4X4_100,
+        crate::config::TagFamily::ArUco6x6_250 => &DICT_ARUCO6X6_250,
+        crate::config::TagFamily::ArUcoMip36h12 => &DICT_ARUCOMIP36H12,
+        crate::config::TagFamily::ArUco5x5_50 => &DICT_ARUCO5X5_50,  // new
     }
 }
 ```
 
-### 3.4 Expose the variant to Python
+### 3.4 `crates/locus-py/src/lib.rs`
 
-`crates/locus-py/src/lib.rs` — three places, all in the same file:
+Add the variant in three places:
 
-1. The `#[pyclass] enum TagFamily` — add the variant.
-2. The `From<TagFamily> for locus_core::TagFamily` impl — add the match arm.
-3. The `tag_family_from_i32` helper used by the deserializer — add the
-   integer discriminant arm.
+1. `#[pyclass] enum TagFamily`
+2. `From<TagFamily> for locus_core::TagFamily`
+3. `tag_family_from_i32`
 
-If you forget any of these three, the wheel will compile but the family will
-panic with `Invalid TagFamily value` at the FFI boundary.
+Missing any of these compiles, then panics at the FFI boundary with `Invalid TagFamily value`.
 
-### 3.5 Regenerate the type stub
+### 3.5 Regenerate `crates/locus-py/locus/locus.pyi`
 
-`crates/locus-py/locus/locus.pyi` is generated from the pyo3 surface — do not
-hand-edit it. After adding the `TagFamily` variant, regenerate and commit the
-stub so type checkers see the new value:
+Do not edit the stub by hand. Regenerate and commit it so `stub_gen --check` passes:
 
 ```bash
 cargo run --bin stub_gen --no-default-features --features profiles,stub-gen
 ```
 
-(Run under `uv run`; CI's `stub_gen --check` fails if the committed stub drifts.)
-
----
-
 ## 4. Rebuild and verify
 
 ```bash
-# 1. Rebuild the wheel; build.rs picks up the new JSON + mapping.
 uv run maturin develop --release --manifest-path crates/locus-py/Cargo.toml
 
-# 2. Smoke-test in Python.
 uv run python -c "
 import locus
-print(locus.TagFamily.ArUco5x5_50)
 det = locus.Detector(families=[locus.TagFamily.ArUco5x5_50])
-print('OK')
+print(locus.TagFamily.ArUco5x5_50, 'OK')
 "
 ```
 
-If `build.rs` fails with `failed to read JSON` the most common causes are:
+If `build.rs` fails with `failed to read JSON`, check that the stem in `FAMILY_MAPPING` matches the filename on disk and that the array lengths match `dictionary_size` / `payload_length`.
 
-- The file stem in `FAMILY_MAPPING` doesn't match the filename on disk.
-- `dictionary_size` disagrees with `len(base_codes)`.
-- `canonical_sampling_points` length disagrees with `payload_length`.
+## 5. Custom decoding logic (`TagDecoder`)
 
-For a real-world tested example, look at any of the
-`crates/locus-core/data/dictionaries/dict_*.json` files alongside their
-matching `FAMILY_MAPPING` row.
-
----
-
-## 5. The `TagDecoder` trait (advanced)
-
-Most custom dictionaries fit the JSON-IR path above. If you need bespoke
-decoding logic — non-square grids, multi-stage error correction, families
-that aren't a simple bitwise codeword lookup — implement
-[`TagDecoder`](https://github.com/NoeFontana/locus-tag/blob/main/crates/locus-core/src/decoder.rs)
-in `locus-core` and wire it through the same five files in step 3. The trait
-is intentionally minimal: `name`, `dimension`, `sample_points`, `decode`,
-`decode_full`, `rotated_codes`. The shipped `AprilTagDecoder` and
-`ArUcoDecoder` impls in `decoder.rs` are the reference implementations.
+If your family cannot be represented as a bitwise lookup table (for example, non-square grids or custom error correction), implement [`TagDecoder`](https://github.com/NoeFontana/locus-tag/blob/main/crates/locus-core/src/decoder.rs) in `locus-core` and wire it through the same five files above.

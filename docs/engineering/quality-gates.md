@@ -139,6 +139,7 @@ thread count ([Constraints §6](constraints.md)).
 # 1. Sync dependencies for documentation
 uv sync --group docs
 
-# 2. Build the MkDocs static site
-uv run --group docs mkdocs build
+# 2. Build the Zensical static site
+uv run python tools/docs/check_nav.py
+uv run --group docs zensical build --strict --clean
 ```

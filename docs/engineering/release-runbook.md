@@ -160,7 +160,7 @@ back-link to `index.md`, then the body verbatim — see any existing
 page under `docs/changelogs/` for the exact shape), replace it in
 `CHANGELOG.md` with a one-line entry under `## Released versions`,
 and add the page to `docs/changelogs/index.md` and the `Changelog`
-nav block in `mkdocs.yml`. Do this *after* the tag is pushed, never
+nav block in `zensical.toml`. Do this *after* the tag is pushed, never
 before — `scripts/ci/extract_changelog_section.py` reads the section
 out of `CHANGELOG.md` at the tagged commit, so the block must still
 be inline there when `release.yml` runs.

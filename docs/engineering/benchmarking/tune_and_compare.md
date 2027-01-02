@@ -15,7 +15,7 @@ snapshots.
       PRs): `cargo xtask sota`. It builds **pinned** references (OpenCV `aruco` 4.10.0 with its
       three corner refiners, aruco_nano `961b18b`), runs them as published, scores
       order-preserving debiased corner error, and records verified hardware. See
-      [Benchmarking](../engineering/benchmarking.md#comparative-tier-cargo-xtask-sota-published-comparisons).
+      [Benchmarking](../benchmarking.md#comparative-tier-cargo-xtask-sota-published-comparisons).
     - **Exploration** (which knob moves which metric, tuned-vs-tuned frontiers): this harness
       (`bench sweep` / `tune` / `compare-report`) and the
       [per-instance comparison](per_instance_comparison.md). They drive OpenCV through the

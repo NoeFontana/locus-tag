@@ -80,13 +80,18 @@ else:
 
 
 class BoardEstimator:
-    """Estimator for multi-tag board poses (AprilGrid)."""
+    """Stateful estimator for multi-tag board poses (AprilGrid or ChArUco).
+
+    Reuse a single instance across frames to amortize scratch-buffer allocation.
+    """
 
     def __init__(self, board: AprilGrid) -> None:
+        """Create an estimator for an [AprilGrid][locus.AprilGrid] board."""
         self._inner = _BoardEstimator(board)
 
     @classmethod
     def from_charuco(cls, board: CharucoBoard) -> "BoardEstimator":
+        """Create an estimator for a [CharucoBoard][locus.CharucoBoard] using marker corners only."""
         instance = cls.__new__(cls)
         instance._inner = _BoardEstimator.from_charuco(board)
         return instance
@@ -97,13 +102,28 @@ class BoardEstimator:
         img: np.ndarray,
         intrinsics: CameraIntrinsics,
     ) -> BoardEstimateResult:
+        """Detect markers in `img` and estimate the 6-DOF board pose.
+
+        Args:
+            detector: Configured [Detector][locus.Detector] instance.
+            img: Input `(H, W)` grayscale image (`np.uint8`).
+            intrinsics: Camera intrinsics for pose estimation.
+
+        Returns:
+            A [BoardEstimateResult][locus.BoardEstimateResult] containing tag IDs,
+            corners, board pose, and optional 6x6 body-frame pose covariance.
+        """
         return self._inner.estimate(detector._inner, img, intrinsics)
 
 
 class CharucoRefiner:
-    """Extracts ChAruco saddle points and estimates board pose."""
+    """Extracts ChArUco saddle points and estimates board pose.
+
+    Reuse a single instance across frames to amortize scratch-buffer allocation.
+    """
 
     def __init__(self, board: CharucoBoard) -> None:
+        """Create a refiner for a [CharucoBoard][locus.CharucoBoard]."""
         self._inner = _CharucoRefiner(board)
 
     def estimate(
@@ -113,58 +133,75 @@ class CharucoRefiner:
         intrinsics: CameraIntrinsics,
         debug_telemetry: bool = False,
     ) -> CharucoEstimateResult:
+        """Detect ArUco tags, refine checkerboard saddles, and estimate board pose.
+
+        Args:
+            detector: Configured [Detector][locus.Detector] instance.
+            img: Input `(H, W)` grayscale image (`np.uint8`).
+            intrinsics: Camera intrinsics for pose estimation.
+            debug_telemetry: If `True`, attach rejected-saddle telemetry.
+
+        Returns:
+            A [CharucoEstimateResult][locus.CharucoEstimateResult] containing tag
+            detections, refined saddle points, board pose, and optional covariance.
+        """
         return self._inner.estimate(detector._inner, img, intrinsics, debug_telemetry)
 
 
 class FunnelStatus(IntEnum):
     """Status of a candidate in the fast-path decoding funnel.
 
-    Mirrors the Rust ``locus_core::batch::FunnelStatus`` enum. Values match
-    the ``u8`` codes stored in :attr:`DetectionBatch.rejected_funnel_status`.
+    Mirrors the Rust `locus_core::batch::FunnelStatus` enum. Values match
+    the `uint8` codes stored in
+    [DetectionBatch.rejected_funnel_status][locus.DetectionBatch.rejected_funnel_status].
     """
 
     NoneReason = 0
     """Candidate had not been processed by the funnel."""
 
     PassedContrast = 1
-    """Passed the O(1) contrast gate. In ``rejected_funnel_status`` this means
-    the candidate passed the contrast gate but still failed to decode — the
-    Rust pipeline (``crates/locus-core/src/funnel.rs``) never overwrites
-    ``funnel_status`` after the funnel gate runs, so a rejected candidate
-    carrying this value failed at the later decode stage, not the funnel."""
+    """Passed the O(1) contrast gate.
+
+    In `rejected_funnel_status` this means the candidate passed the contrast gate
+    but still failed to decode—`crates/locus-core/src/funnel.rs` does not
+    overwrite `funnel_status` after the gate runs.
+    """
 
     RejectedContrast = 2
-    """Rejected by the O(1) contrast gate — geometry-only failure."""
+    """Rejected by the O(1) contrast gate (geometry-only failure)."""
 
     RejectedSampling = 3
-    """Reserved for a homography-DDA/SIMD-sampling rejection. No code path in
-    ``locus-core`` currently sets this value (verified empirically: 0
-    occurrences across a 3378-candidate real-data run) — decode failures show
-    up as ``PassedContrast`` above instead. Kept distinct in case a future
-    change wires this up."""
+    """Reserved for homography-DDA/SIMD-sampling rejection.
+
+    No code path in `locus-core` currently sets this value; decode failures
+    appear as `PassedContrast`.
+    """
 
 
 @dataclass(frozen=True)
 class DetectionBatch:
-    """
-    Vectorized detection results.
+    """Vectorized detection results as parallel NumPy arrays."""
 
-    This dataclass contains parallel NumPy arrays representing a batch of detections.
-    """
-
-    ids: np.ndarray  # Shape: (N,), Dtype: int32
-    corners: np.ndarray  # Shape: (N, 4, 2), Dtype: float32
-    error_rates: np.ndarray  # Shape: (N,), Dtype: float32
-    poses: np.ndarray | None = None  # Shape: (N, 7), Dtype: float32. [tx, ty, tz, qw, qx, qy, qz]
+    ids: np.ndarray
+    """Decoded marker IDs, shape `(N,)`, dtype `int32`."""
+    corners: np.ndarray
+    """Refined marker corner coordinates, shape `(N, 4, 2)`, dtype `float32`."""
+    error_rates: np.ndarray
+    """Normalized Hamming error rate per detection, shape `(N,)`, dtype `float32`."""
+    poses: np.ndarray | None = None
+    """Optional 6-DOF poses `[tx, ty, tz, qw, qx, qy, qz]`, shape `(N, 7)`, dtype `float32`."""
     telemetry: "PipelineTelemetry | None" = None
-    rejected_corners: np.ndarray | None = None  # Shape: (M, 4, 2), Dtype: float32
-    rejected_error_rates: np.ndarray | None = None  # Shape: (M,), Dtype: float32
-    # Shape: (M,), Dtype: uint8. Codes from `FunnelStatus`.
+    """Optional intermediate pipeline artifacts when `debug_telemetry=True`."""
+    rejected_corners: np.ndarray | None = None
+    """Rejected candidate quad corners, shape `(M, 4, 2)`, dtype `float32`."""
+    rejected_error_rates: np.ndarray | None = None
+    """Error rates for rejected candidates, shape `(M,)`, dtype `float32`."""
     rejected_funnel_status: np.ndarray | None = None
+    """Per-candidate [FunnelStatus][locus.FunnelStatus] codes, shape `(M,)`, dtype `uint8`."""
 
     @property
     def centers(self) -> np.ndarray:
-        """Compute centers from corners: (N, 2)"""
+        """Mean corner positions with shape `(N, 2)`."""
         return np.mean(self.corners, axis=1)
 
     def __len__(self) -> int:
@@ -173,40 +210,32 @@ class DetectionBatch:
 
 @dataclass(frozen=True)
 class PipelineTelemetry:
-    """
-    Intermediate artifacts captured during the detection pipeline.
+    """Intermediate artifacts captured during detection when `debug_telemetry=True`.
 
-    The underlying pixel data is copied out of the Rust arena at result
-    construction time, so these arrays remain valid across frames.
+    Pixel arrays are copied out of the Rust arena at result construction time,
+    so they remain valid across frames.
     """
 
-    binarized: np.ndarray  # Shape: (H, W), Dtype: uint8
-    threshold_map: np.ndarray  # Shape: (H, W), Dtype: uint8
-    subpixel_jitter: np.ndarray | None = None  # Shape: (N, 4, 2), Dtype: float32
-    reprojection_errors: np.ndarray | None = None  # Shape: (N,), Dtype: float32
+    binarized: np.ndarray
+    """Binarized image fed to segmentation, shape `(H, W)`, dtype `uint8`."""
+    threshold_map: np.ndarray
+    """Adaptive threshold map, shape `(H, W)`, dtype `uint8`."""
+    subpixel_jitter: np.ndarray | None = None
+    """Shift from initial quad corners to refined positions, shape `(N, 4, 2)`, dtype `float32`."""
+    reprojection_errors: np.ndarray | None = None
+    """Per-tag PnP reprojection RMSE, shape `(N,)`, dtype `float32`."""
 
 
 class Detector:
-    """High-level detector.
+    """Fiducial marker detector backed by `locus-core`.
 
-    Construction:
-        ``Detector(profile="standard")`` — load a shipped JSON profile by name.
-        ``Detector(config=my_cfg)`` — use a pre-built :class:`DetectorConfig`.
-        ``Detector()`` — equivalent to ``profile="standard"``.
+    Initialize with a shipped profile name (`Detector(profile="standard")`), a
+    validated [DetectorConfig][locus.DetectorConfig], or no arguments (defaults
+    to `"standard"`).
 
-    Per-call orchestration options (``decimation``, ``threads``, ``families``,
-    ``max_concurrent_frames``) stay outside the profile because they describe
-    *how* the detector is invoked, not *what* it looks for.
-
-    ``threads`` sets the Rayon worker count. ``0`` or ``None`` (the default)
-    uses the global Rayon pool (``RAYON_NUM_THREADS`` / core count); ``n > 0``
-    builds one scoped ``n``-thread pool at construction and runs every
-    ``detect`` / ``detect_concurrent`` call inside it, bounding this detector's
-    CPU footprint. Detection output is identical for every value.
-
-    ``max_concurrent_frames`` sizes the pool of frame contexts that
-    :meth:`detect_concurrent` leases (default ``1``); frames beyond it get a
-    temporary context each.
+    Orchestration parameters (`decimation`, `threads`, `families`,
+    `max_concurrent_frames`) live outside the profile because they describe
+    *how* the detector is invoked rather than *what* it detects.
     """
 
     def __init__(
@@ -219,6 +248,24 @@ class Detector:
         families: list[TagFamily] | None = None,
         max_concurrent_frames: int | None = None,
     ) -> None:
+        """Construct a detector.
+
+        Args:
+            profile: Shipped profile name (`"standard"`, `"grid"`, or `"high_accuracy"`).
+                Mutually exclusive with `config`.
+            config: Validated [DetectorConfig][locus.DetectorConfig]. Mutually exclusive
+                with `profile`.
+            decimation: Optional spatial decimation factor before segmentation.
+            threads: Rayon worker count. `0` or `None` uses the global Rayon pool
+                (`RAYON_NUM_THREADS` / core count); `n > 0` builds one scoped
+                `n`-thread pool covering both `detect` and `detect_concurrent`.
+            families: Tag families to decode. Defaults to `[TagFamily.AprilTag36h11]`.
+            max_concurrent_frames: Frame-context pool size leased by
+                [detect_concurrent][locus.Detector.detect_concurrent] (default `1`).
+
+        Raises:
+            ValueError: If both `profile` and `config` are provided.
+        """
         if profile is not None and config is not None:
             raise ValueError("Pass either `profile` or `config`, not both.")
 
@@ -237,16 +284,15 @@ class Detector:
         )
 
     def config(self) -> DetectorConfig:
-        """Returns the current detector configuration as a nested model.
+        """Return the active detector configuration as a nested model.
 
         Rust serializes its live config into the profile-JSON format and Python
-        re-parses it, so the readback is total over every field — no per-field
-        transcription to drift out of sync.
+        re-parses it, so the readback includes every field without drift.
         """
         return DetectorConfig.model_validate_json(self._inner.config())
 
     def set_families(self, families: list[TagFamily]):
-        """Update the tag families to be detected."""
+        """Update the tag families to detect."""
         family_values = [int(f) for f in families]
         self._inner.set_families(family_values)
 
@@ -258,16 +304,17 @@ class Detector:
         debug_telemetry: bool = False,
         **kwargs,
     ) -> DetectionBatch:
-        """
-        Detect tags in the image.
+        """Detect tags in a single grayscale image.
 
         Args:
-            img: Input grayscale image (np.uint8).
-            intrinsics: Optional CameraIntrinsics for 3D pose estimation.
-            tag_size: Optional physical tag size (meters).
+            img: Input `(H, W)` grayscale image (`np.uint8`).
+            intrinsics: Optional [CameraIntrinsics][locus.CameraIntrinsics] for 3D pose estimation.
+            tag_size: Optional physical tag side length in meters.
+            debug_telemetry: If `True`, attach intermediate pipeline artifacts to
+                `batch.telemetry`.
 
         Returns:
-            A vectorized DetectionBatch object.
+            A vectorized [DetectionBatch][locus.DetectionBatch].
         """
         if img.dtype != np.uint8:
             raise ValueError(f"Input image must be uint8, got {img.dtype}")
@@ -307,19 +354,19 @@ class Detector:
         intrinsics: CameraIntrinsics | None = None,
         tag_size: float | None = None,
     ) -> list[DetectionBatch]:
-        """
-        Detect tags in multiple frames concurrently.
+        """Detect tags in multiple frames concurrently via Rayon.
 
         Releases the GIL for the entire parallel section. Telemetry and
         rejected-corner data are not available via this method.
 
         Args:
-            frames: List of grayscale uint8 images.
-            intrinsics: Optional CameraIntrinsics for 3D pose estimation.
-            tag_size: Optional physical tag size (meters).
+            frames: List of `(H, W)` grayscale `np.uint8` images.
+            intrinsics: Optional [CameraIntrinsics][locus.CameraIntrinsics] for 3D pose estimation.
+            tag_size: Optional physical tag side length in meters.
 
         Returns:
-            A list of DetectionBatch, one per input frame, in the same order.
+            A list of [DetectionBatch][locus.DetectionBatch], one per input frame,
+            in the same order.
         """
         for i, img in enumerate(frames):
             if img.dtype != np.uint8:
@@ -346,25 +393,25 @@ class Detector:
 
 
 class DetectorBuilder:
-    """Fluent builder for :class:`Detector`.
+    """Fluent builder for [Detector][locus.Detector].
 
-    Carries orchestration only: the configuration (a shipped profile or a
-    :class:`DetectorConfig`), tag families, decimation, thread count and the
-    concurrent-frame pool size. Detection settings live in
-    :class:`DetectorConfig`; edit one and hand it to :meth:`with_config`::
+    Configures orchestration options alongside a profile or
+    [DetectorConfig][locus.DetectorConfig]:
 
-        cfg = locus.DetectorConfig.from_profile("standard")
-        cfg.quad.min_area = 400
-        detector = (
-            locus.DetectorBuilder()
-            .with_config(cfg)
-            .with_family(locus.TagFamily.AprilTag36h11)
-            .with_max_concurrent_frames(8)
-            .build()
-        )
+    ```python
+    cfg = locus.DetectorConfig.from_profile("standard")
+    cfg.quad.min_area = 400
+    detector = (
+        locus.DetectorBuilder()
+        .with_config(cfg)
+        .with_family(locus.TagFamily.AprilTag36h11)
+        .with_max_concurrent_frames(8)
+        .build()
+    )
+    ```
 
-    :meth:`build` re-validates the configuration through the Pydantic model, so
-    a field edited after the config was constructed is checked like any other.
+    [build][locus.DetectorBuilder.build] re-validates the configuration through
+    Pydantic, so post-construction edits are checked before Rust builds the detector.
     """
 
     def __init__(self) -> None:
@@ -375,17 +422,17 @@ class DetectorBuilder:
         self._max_concurrent_frames: int | None = None
 
     def with_profile(self, profile: ProfileName) -> "DetectorBuilder":
-        """Use a shipped profile (``"standard"``, ``"grid"``, ``"high_accuracy"``)."""
+        """Use a shipped profile (`"standard"`, `"grid"`, or `"high_accuracy"`)."""
         self._config = DetectorConfig.from_profile(profile)
         return self
 
     def with_config(self, config: DetectorConfig) -> "DetectorBuilder":
-        """Use a :class:`DetectorConfig`. Defaults to the ``standard`` profile."""
+        """Use a [DetectorConfig][locus.DetectorConfig] (defaults to `"standard"`)."""
         self._config = config
         return self
 
     def with_family(self, family: TagFamily) -> "DetectorBuilder":
-        """Add a tag family to decode. Defaults to ``AprilTag36h11`` when none is added."""
+        """Add a tag family to decode (defaults to `AprilTag36h11` when none is added)."""
         if family not in self._families:
             self._families.append(family)
         return self
@@ -396,17 +443,17 @@ class DetectorBuilder:
         return self
 
     def with_threads(self, threads: int) -> "DetectorBuilder":
-        """Intra-frame Rayon thread count; ``0`` uses the global pool."""
+        """Rayon pool worker count; `0` uses the global pool."""
         self._threads = threads
         return self
 
     def with_max_concurrent_frames(self, n: int) -> "DetectorBuilder":
-        """Size of the frame-context pool used by :meth:`Detector.detect_concurrent`."""
+        """Size of the frame-context pool used by [Detector.detect_concurrent][locus.Detector.detect_concurrent]."""
         self._max_concurrent_frames = n
         return self
 
     def build(self) -> Detector:
-        """Validate the configuration and construct the :class:`Detector`."""
+        """Validate the configuration and construct a [Detector][locus.Detector]."""
         config = self._config or DetectorConfig.from_profile("standard")
         config = DetectorConfig.model_validate_json(config.model_dump_json())
         return Detector(
