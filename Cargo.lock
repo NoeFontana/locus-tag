@@ -1082,7 +1082,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "locus-core"
-version = "0.11.2"
+version = "0.12.0"
 dependencies = [
  "askama",
  "bumpalo",
@@ -1113,7 +1113,7 @@ dependencies = [
 
 [[package]]
 name = "locus-py"
-version = "0.11.2"
+version = "0.12.0"
 dependencies = [
  "locus-core",
  "numpy",
