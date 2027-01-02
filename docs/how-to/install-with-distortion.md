@@ -6,7 +6,7 @@ The PyPI wheel (`pip install locus-tag`) is compiled **without** the `non_rectif
 
 - A working **Rust toolchain** (stable). Install via [rustup](https://rustup.rs/).
 - A C compiler (for any transitive C dependencies of `numpy` / `pyo3`).
-- Python ≥ 3.10 with `pip` or `uv`.
+- Python ≥ 3.11 with `pip` or `uv`.
 
 ## Install from source with the feature enabled
 

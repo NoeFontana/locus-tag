@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       python-matrix:
-        description: 'JSON array of Python versions to test (e.g. ["3.10","3.11","3.12","3.13"])'
+        description: 'JSON array of Python versions to test (e.g. ["3.11","3.12","3.13"])'
         required: false
         default: '["3.11"]'
 

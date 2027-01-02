@@ -254,7 +254,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.52.0",
+ "windows-sys 0.60.2",
  "x11rb",
 ]
 
@@ -1196,7 +1196,7 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tokio-stream",
- "walkdir",
+ "walkdir 2.5.1",
 ]
 
 [[package]]
@@ -3646,7 +3646,7 @@ dependencies = [
  "jni-sys 0.3.0",
  "log",
  "thiserror 1.0.69",
- "walkdir",
+ "walkdir 2.5.1",
  "windows-sys 0.45.0",
 ]
 
@@ -3951,7 +3951,7 @@ dependencies = [
  "multiversion",
  "nalgebra",
  "proptest",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rand_chacha 0.10.0",
  "rand_distr",
  "rayon",
@@ -3963,7 +3963,7 @@ dependencies = [
  "tracing-appender",
  "tracing-subscriber",
  "tracing-tracy",
- "walkdir",
+ "walkdir 3.1.1",
 ]
 
 [[package]]
@@ -4425,7 +4425,7 @@ dependencies = [
  "libc",
  "log",
  "mio 0.8.11",
- "walkdir",
+ "walkdir 2.5.1",
  "windows-sys 0.48.0",
 ]
 
@@ -4444,7 +4444,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.60.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -5373,7 +5373,7 @@ dependencies = [
  "chacha20",
  "core_detect",
  "num-traits",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rand_xorshift",
  "regex-syntax",
  "rusty-fork",
@@ -5619,9 +5619,9 @@ dependencies = [
 
 [[package]]
 name = "rand"
-version = "0.10.4"
+version = "0.10.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f6fa277c67e6ea590466f04c3fe82cb509f0864fe470643e5570de9514a9b11"
+checksum = "c3c39e495a89562f371647a166266ac5e2e5e1734a9961edbf41222eab2697d7"
 dependencies = [
  "chacha20",
  "getrandom 0.4.2",
@@ -5689,7 +5689,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4d431c2703ccf129de4d45253c03f49ebb22b97d6ad79ee3ecfc7e3f4862c1d8"
 dependencies = [
  "num-traits",
- "rand 0.10.4",
+ "rand 0.10.5",
 ]
 
 [[package]]
@@ -5828,10 +5828,10 @@ checksum = "787fa1df3020f018e02c1f957edfc6890a73372444de397c36011cda61c9b489"
 dependencies = [
  "ahash",
  "arrow-array 59.1.0",
- "arrow-buffer 53.4.1",
- "arrow-data 53.4.1",
+ "arrow-buffer 59.3.3",
+ "arrow-data 59.3.2",
  "arrow-format",
- "arrow-schema 53.4.1",
+ "arrow-schema 59.3.3",
  "bytemuck",
  "chrono",
  "comfy-table",
@@ -5889,7 +5889,7 @@ dependencies = [
  "sha2",
  "time",
  "unindent",
- "walkdir",
+ "walkdir 2.5.1",
 ]
 
 [[package]]
@@ -6056,7 +6056,7 @@ dependencies = [
  "re_types",
  "thiserror 1.0.69",
  "uuid",
- "walkdir",
+ "walkdir 2.5.1",
 ]
 
 [[package]]
@@ -6414,7 +6414,7 @@ dependencies = [
  "tinystl",
  "tobj",
  "type-map",
- "walkdir",
+ "walkdir 2.5.1",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -7514,7 +7514,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.4.15",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -7982,7 +7982,7 @@ dependencies = [
  "glob",
  "pulldown-cmark 0.9.6",
  "tempfile",
- "walkdir",
+ "walkdir 2.5.1",
 ]
 
 [[package]]
@@ -8743,7 +8743,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eef8a023d2b19f44e430da334f7dfb5e5db219bb83e2b4f56a09c1cb12abe915"
 dependencies = [
  "cc",
- "windows-targets 0.48.5",
+ "windows-targets 0.53.5",
 ]
 
 [[package]]
@@ -9094,6 +9094,18 @@ checksum = "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403"
 dependencies = [
  "same-file",
  "winapi-util",
+]
+
+[[package]]
+name = "walkdir"
+version = "3.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d99cfc326f8bdfc7d9b8db9c2f02873a493eb56853f75a568893b4a9eaa843c2"
+dependencies = [
+ "cc",
+ "libc",
+ "same-file",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -9606,7 +9618,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]

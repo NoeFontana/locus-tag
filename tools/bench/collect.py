@@ -24,7 +24,7 @@ import platform
 import subprocess
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
 from typing import Any
@@ -388,7 +388,7 @@ def build_provenance(
         dataset_version=dataset_version,
         rayon_threads=_rayon_threads(),
         build_profile=build_profile,  # pyright: ignore[reportArgumentType]
-        timestamp_utc=datetime.now(timezone.utc),
+        timestamp_utc=datetime.now(UTC),
     )
 
 

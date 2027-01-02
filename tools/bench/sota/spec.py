@@ -13,16 +13,12 @@ Usage::
 from __future__ import annotations
 
 import sys
+import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from tools.bench.dataset_registry import MANIFEST, SOTA_TABLE, Dataset, fetch, load_manifest
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:  # pragma: no cover - Python 3.10 fallback (tomli is in the lock for < 3.11)
-    import tomli as tomllib  # pyright: ignore[reportMissingImports]
 
 SCORERS = ("liu4k", "euroc", "gt-csv", "gt-hub")
 CONVENTIONS = ("opencv", "locus")

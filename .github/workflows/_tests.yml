@@ -180,8 +180,8 @@ jobs:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --workspace --no-deps --all-features
 
-  # Build the abi3 wheel ONCE. pyo3 is pinned to abi3-py310 in
-  # crates/locus-py/Cargo.toml, so a single wheel installs into 3.10+
+  # Build the abi3 wheel ONCE. pyo3 is pinned to abi3-py311 in
+  # crates/locus-py/Cargo.toml, so a single wheel installs into 3.11+
   # without rebuild. Downstream Python jobs consume this artifact instead
   # of running their own `maturin develop` per matrix leg.
   build-wheel:

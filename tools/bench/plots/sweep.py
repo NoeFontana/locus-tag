@@ -12,6 +12,7 @@ records in that bin (recall = proportion; *_p50 = median).
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any, cast
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -83,7 +84,7 @@ def _binned_metric(
 
     rows = []
     for key, grp in sub.groupby(["binary", "resolution_h", "bin_idx"]):
-        binary, res, bin_idx = key
+        binary, res, bin_idx = cast("tuple[Any, Any, Any]", key)
         if pd.isna(bin_idx):
             continue
         bin_idx = int(bin_idx)
@@ -141,7 +142,7 @@ def plot(
         ax = axes[0][ax_idx]
         for binary in binaries:
             sub = binned[(binned["resolution_h"] == res) & (binned["binary"] == binary)]
-            sub = sub.sort_values("bin_mid")  # pyright: ignore[reportCallIssue]
+            sub = sub.sort_values("bin_mid")
             if sub.empty:
                 continue
             ax.plot(

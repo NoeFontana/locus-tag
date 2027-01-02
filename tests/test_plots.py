@@ -9,6 +9,7 @@ in axis handling, error paths, and the orchestrator wiring.
 from __future__ import annotations
 
 import dataclasses
+from datetime import UTC
 from pathlib import Path
 
 import pandas as pd
@@ -171,7 +172,7 @@ def test_rejection_plot_raises_when_no_rejections(tmp_path: Path) -> None:
 
 def test_report_generate_produces_index_html(tmp_path: Path) -> None:
     """End-to-end: write a parquet, run the orchestrator, verify outputs."""
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from tools.bench.records import write_records
     from tools.bench.report import generate
@@ -187,7 +188,7 @@ def test_report_generate_produces_index_html(tmp_path: Path) -> None:
         dataset_version="test",
         rayon_threads=8,
         build_profile="release",
-        timestamp_utc=datetime(2026, 5, 2, tzinfo=timezone.utc),
+        timestamp_utc=datetime(2026, 5, 2, tzinfo=UTC),
     )
     parquet = tmp_path / "run.parquet"
     write_records(_synthetic_records(), prov, parquet)
