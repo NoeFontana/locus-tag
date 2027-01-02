@@ -34,6 +34,13 @@ metric. 1 thread for latency; AMD EPYC-Milan, `--release`.
 | | | Precision | **100.0 %** | 99.993 % (OpenCV `APRILTAG`) |
 | | | Leave-one-out corner error, median / p90 | **0.258 / 0.483 px** | 0.520 / 1.009 px |
 | | | Latency per image | 8.9 ms | 8.4 ms |
+| TUM-VI `calib-cam1` | Real fisheye camera (195° Kannala–Brandt, 512×512 16-bit), Kalibr AprilGrid (2-bit border) | Recall (`grid` / `standard`) | **89.04 %** / **10.15 %** | 8.48 % (OpenCV) |
+| | | Precision (`grid` / `standard`) | 99.99 % / **100.00 %** | **100.00 %** (OpenCV) |
+| | | Leave-one-out corner error, own median (`grid` / `standard`) | **0.054** / **0.045 px** | 2.336 px (OpenCV `SUBPIX`) |
+| | | Latency per image (`grid` / `standard`) | 7.4 ms / **3.3 ms** | 6.5 ms (OpenCV) |
+| render-tag 1080p | Blender, single tag36h11 | Corner error, debiased mean / p90 | **0.062 / 0.109 px** | 0.230 / 0.326 px |
+| render-tag 4K | | Corner error, debiased mean / p90 | **0.050 / 0.083 px** | 0.221 / 0.314 px |
+| ChArUco render | Board, ArUco 6x6_250 | Corner error, debiased mean / p90 | **0.032 / 0.052 px** | 0.170 / 0.233 px |
 | ICRA 2020 forward | Rendered, dense tag36h11 | Recall | **72.7 %** | 53.7 % (aruco_nano) |
 
 - **EuRoC** is the real-camera benchmark with a verifiable board model:
@@ -42,9 +49,15 @@ metric. 1 thread for latency; AMD EPYC-Milan, `--release`.
   detector found. Locus decodes about four times as many tags per frame as
   before the 2026-10-04 changes; per decoded tag it is faster than every
   reference, per frame it is slower.
-- **TUM-VI `calib-cam1`** extends the same GT-free board protocol to a
-  195° Kannala–Brandt fisheye camera (`512×512`, 16-bit PNGs, CC BY 4.0),
-  replacing the lower-quality Liu4K set.
+- **TUM-VI `calib-cam1`** (measured 2027-01-02, 1 thread, AMD Ryzen 7 5800X,
+  `--release`) extends the same GT-free board protocol to a 195°
+  Kannala–Brandt fisheye camera (`512×512`, 16-bit PNGs, CC BY 4.0), replacing
+  the lower-quality Liu4K set. With the `grid` profile (`marker_border_bits=2`),
+  Locus reaches **89.04 %** recall (13,428 detections, 1 FP) vs **8.48 %** for
+  OpenCV `NONE`/`SUBPIX` and **0.00 %** for OpenCV `APRILTAG`. No reference
+  reached the 20 % recall floor for the common-tag LOO set, so each detector's
+  own LOO median is shown above; `aruco_nano` and AprilTag 3 are unsupported
+  on Kalibr's 2-bit border.
 - **Debiased corner error** removes each detector's mean radial offset on
   the benchmark before scoring. A tone curve shifts every gradient edge the
   same way, so that offset belongs to the dataset; it is reported separately
@@ -52,9 +65,11 @@ metric. 1 thread for latency; AMD EPYC-Milan, `--release`.
   within 0.03 px after its [photometric inset calibration](algorithms.md#26-marker-photometric-inset-calibration)).
 
 Sources: the [EuRoC report](../engineering/benchmarking/euroc_sota_20261004.md)
-(EuRoC row, refreshed 2026-11-09) and the
+(EuRoC row, refreshed 2026-11-09), the
+[TUM-VI report](../engineering/benchmarking/tumvi_sota_20270102.md)
+(TUM-VI rows, 2027-01-02, AMD Ryzen 7 5800X), and the
 [2026-10-04 scoreboard](../engineering/benchmarking/sota_scoreboard_20261004.md)
-(render-tag, ChArUco and ICRA rows). Both list the full win tables, latency per
+(render-tag, ChArUco and ICRA rows). All three list the full win tables, latency per
 benchmark, and verified hardware.
 
 ## Single-tag pose on render-tag (2026-07 snapshot)
