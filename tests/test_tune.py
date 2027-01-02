@@ -363,7 +363,8 @@ def test_lever_sensitivity_ranks_the_influential_knob():
     )
     sens = lever_sensitivity(results, configs, min_configs=3)
     recall = sens[sens["metric"] == "recall"].set_index("param_name")
-    assert recall.loc["big", "effect"] > recall.loc["noise", "effect"]
+    effect = recall["effect"].to_dict()
+    assert effect["big"] > effect["noise"]
     assert recall.loc["big", "effect_norm"] == pytest.approx(1.0)  # normalised top
 
 

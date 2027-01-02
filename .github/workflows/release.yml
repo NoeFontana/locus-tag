@@ -158,8 +158,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      # pyo3 is pinned to abi3-py310 in crates/locus-py/Cargo.toml, so a
-      # single wheel per (target, manylinux) covers Python 3.10+ — no
+      # pyo3 is pinned to abi3-py311 in crates/locus-py/Cargo.toml, so a
+      # single wheel per (target, manylinux) covers Python 3.11+ — no
       # per-Py matrix.
       # Pass `target` as the bare arch (not the full `<arch>-unknown-linux-gnu`
       # triple) so maturin-action picks the glibc vs musl ABI from the
@@ -195,7 +195,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
-          python-version: '3.10'
+          python-version: '3.11'
       - name: Build Wheels
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
         with:
@@ -225,7 +225,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
-          python-version: '3.10'
+          python-version: '3.11'
           architecture: ${{ matrix.target }}
       - name: Build Wheels
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
@@ -250,7 +250,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/setup-toolchain
         with:
-          python-version: '3.10'
+          python-version: '3.11'
           cache-key: release-build-sdist
       - run: uv sync --group dev
 

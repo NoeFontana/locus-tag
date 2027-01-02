@@ -45,7 +45,7 @@ Always enforce [`docs/engineering/core.md`](docs/engineering/core.md) and [`docs
 - **FFI & SIMD boundary:** validate contiguous `PyReadonlyArray2<u8>` strides once and raise `ValueError` on non-contiguous views; never copy into `Vec<u8>`. SIMD image buffers require ≥3 bytes tail padding.
 - **Dependencies:** no `rand` / stochastic crates in `[dependencies]` (only `[dev-dependencies]` or optional `bench-internals`). Set `default-features = false` + explicit `features = [...]` on `nalgebra`, `ndarray`, `helicoid`, `helicoid-linalg`. Every `tracing` dep must set `features = ["release_max_level_info"]`.
 - **Profiles:** `crates/locus-core/profiles/*.json` are authoritative over Rust constants and embedded via `include_str!`; run `just schema-check` after config changes.
-- **Toolchain:** stable Rust, edition `2024`, MSRV `1.92`, Python `>=3.10` (`abi3-py310` wheel).
+- **Toolchain:** stable Rust, edition `2024`, MSRV `1.92`, Python `>=3.11` (`abi3-py311` wheel).
 
 ## Load on demand
 

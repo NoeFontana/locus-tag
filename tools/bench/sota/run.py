@@ -58,7 +58,7 @@ def _paths(list_file: str) -> list[str]:
 def locus_extension() -> dict[str, str]:
     """Path and modification time (UTC, ISO 8601) of the imported Locus native module."""
     path = importlib.import_module("locus.locus").__file__ or ""
-    mtime = datetime.datetime.fromtimestamp(os.path.getmtime(path), tz=datetime.timezone.utc)
+    mtime = datetime.datetime.fromtimestamp(os.path.getmtime(path), tz=datetime.UTC)
     return {"path": path, "mtime": mtime.isoformat(timespec="seconds")}
 
 

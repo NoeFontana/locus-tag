@@ -31,7 +31,7 @@ test = false
 # defers libpython symbols to the host interpreter, no link against libpython),
 # and turned OFF only for the `stub_gen` binary, which must link libpython to
 # run standalone.
-pyo3 = { version = "0.29", features = ["abi3-py310"] }
+pyo3 = { version = "0.29", features = ["abi3-py311"] }
 # Optional + non-default: only the `stub_gen` binary pulls it in (via the
 # `stub-gen` feature). Keeping it out of the default graph means the shipped
 # wheel never compiles/links its parser + unicode transitive deps, and

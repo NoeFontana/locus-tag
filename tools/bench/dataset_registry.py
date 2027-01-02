@@ -30,16 +30,12 @@ import shutil
 import sys
 import tarfile
 import time
+import tomllib
 import urllib.request
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:  # pragma: no cover - Python 3.10 fallback (tomli is in the lock for < 3.11)
-    import tomli as tomllib  # pyright: ignore[reportMissingImports]
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "xtask" / "datasets.toml"

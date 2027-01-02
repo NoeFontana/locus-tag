@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -31,7 +31,7 @@ def _make_provenance() -> Provenance:
         dataset_version="v1.0.0",
         rayon_threads=8,
         build_profile="release",
-        timestamp_utc=datetime(2026, 5, 2, 12, 0, 0, tzinfo=timezone.utc),
+        timestamp_utc=datetime(2026, 5, 2, 12, 0, 0, tzinfo=UTC),
     )
 
 
