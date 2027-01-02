@@ -49,8 +49,9 @@
 //! a wrong edge profile can bias the fit; it is still consistent, and beats the seed.
 
 use crate::image::ImageView;
+use crate::linalg::{chol_solve_checked, zeros_mat};
 use crate::simd::math::{F64x4, erf_and_gauss_x4, wrap_angle};
-use nalgebra::{SMatrix, SVector};
+use helicoid_linalg::{Matrix, Vector};
 
 /// Number of fitted parameters: `c` (2), `t₁`, `t₂`, `s`, `A`, `B`.
 const PARAMS: usize = 7;
@@ -303,7 +304,7 @@ const _: () = assert!(MAX_SIDE * MAX_SIDE - 1 + LANES <= MAX_SAMPLES);
 const LANES: usize = F64x4::LANES;
 
 /// Parameter vector `[cx, cy, t₁, t₂, s, A, B]`; `c` is relative to the window centre.
-type Params = SVector<f64, PARAMS>;
+type Params = Vector<f64, PARAMS>;
 const CX: usize = 0;
 const CY: usize = 1;
 const T1: usize = 2;
@@ -352,7 +353,7 @@ fn normal_equations_aperture(
 }
 
 /// `JᵀWJ`, `JᵀWr` and the cost.
-type NormalEquations = (SMatrix<f64, PARAMS, PARAMS>, SVector<f64, PARAMS>, f64);
+type NormalEquations = (Matrix<f64, PARAMS, PARAMS>, Vector<f64, PARAMS>, f64);
 
 /// `1/√π`.
 const INV_SQRT_PI: f64 = 0.5 * core::f64::consts::FRAC_2_SQRT_PI;
@@ -445,10 +446,10 @@ struct ApertureModel {
 
 impl ApertureModel {
     fn new(params: &Params, curvature: [f64; 2]) -> Self {
-        let inv_scale = 1.0 / params[SCALE];
+        let inv_scale = 1.0 / params.0[SCALE];
         let lines = [
-            ApertureLine::new(params[T1], inv_scale, curvature[0]),
-            ApertureLine::new(params[T2], inv_scale, curvature[1]),
+            ApertureLine::new(params.0[T1], inv_scale, curvature[0]),
+            ApertureLine::new(params.0[T2], inv_scale, curvature[1]),
         ];
         let [n1, n2] = [lines[0].normal, lines[1].normal];
         let twelfth = inv_scale * inv_scale / 12.0;
@@ -461,7 +462,7 @@ impl ApertureModel {
                 twelfth * (n1[1] * n2[0] - n1[0] * n2[1]),
             ],
             inv_scale,
-            contrast: params[CONTRAST],
+            contrast: params.0[CONTRAST],
         }
     }
 }
@@ -470,13 +471,13 @@ impl ApertureModel {
 /// zero-padded to a lane multiple with weight 0. The reference for the AVX2 kernel.
 fn normal_equations_portable(win: &Window, params: &Params) -> NormalEquations {
     const TWO_OVER_SQRT_PI: f64 = core::f64::consts::FRAC_2_SQRT_PI;
-    let (n1, n2) = (normal(params[T1]), normal(params[T2]));
+    let (n1, n2) = (normal(params.0[T1]), normal(params.0[T2]));
     // d nᵢ/d tᵢ = −uᵢ.
     let (dn1, dn2) = ([-n1[1], n1[0]], [-n2[1], n2[0]]);
-    let inv_scale = 1.0 / params[SCALE];
-    let (level, contrast) = (params[LEVEL], params[CONTRAST]);
+    let inv_scale = 1.0 / params.0[SCALE];
+    let (level, contrast) = (params.0[LEVEL], params.0[CONTRAST]);
     let slope = contrast * TWO_OVER_SQRT_PI * inv_scale;
-    let (cx, cy) = (params[CX], params[CY]);
+    let (cx, cy) = (params.0[CX], params.0[CY]);
 
     let padded = win.len.next_multiple_of(LANES);
     let (dx, dy, value, weight) = (
@@ -659,8 +660,8 @@ fn normal_equations_aperture_portable(
     curvature: [f64; 2],
 ) -> NormalEquations {
     let model = ApertureModel::new(params, curvature);
-    let (level, contrast) = (params[LEVEL], params[CONTRAST]);
-    let (cx, cy) = (params[CX], params[CY]);
+    let (level, contrast) = (params.0[LEVEL], params.0[CONTRAST]);
+    let (cx, cy) = (params.0[CX], params.0[CY]);
 
     let padded = win.len.next_multiple_of(LANES);
     let (dx, dy, value, weight) = (
@@ -699,16 +700,16 @@ fn normal_equations_aperture_portable(
 
 /// The symmetric `JᵀWJ` from its packed lower triangle, with `JᵀWr` and the cost.
 fn assemble(tri: [f64; TRIANGLE], grad: [f64; PARAMS], cost: f64) -> NormalEquations {
-    let mut jtj = SMatrix::<f64, PARAMS, PARAMS>::zeros();
+    let mut jtj = zeros_mat();
     let mut at = 0;
     for row in 0..PARAMS {
         for col in 0..=row {
-            jtj[(row, col)] = tri[at];
-            jtj[(col, row)] = tri[at];
+            jtj.set(row, col, tri[at]);
+            jtj.set(col, row, tri[at]);
             at += 1;
         }
     }
-    (jtj, SVector::from(grad), cost)
+    (jtj, Vector(grad), cost)
 }
 
 /// The kernels on AVX2+FMA: [`normal_equations_portable`] and
@@ -826,8 +827,8 @@ mod avx2 {
     #[target_feature(enable = "avx2,fma")]
     pub(super) fn normal_equations(win: &Window, params: &Params) -> NormalEquations {
         const TWO_OVER_SQRT_PI: f64 = core::f64::consts::FRAC_2_SQRT_PI;
-        let (n1, n2) = (normal(params[T1]), normal(params[T2]));
-        let inv_scale = 1.0 / params[SCALE];
+        let (n1, n2) = (normal(params.0[T1]), normal(params.0[T2]));
+        let inv_scale = 1.0 / params.0[SCALE];
         let splat = _mm256_set1_pd;
         let (n1x, n1y, n2x, n2y) = (splat(n1[0]), splat(n1[1]), splat(n2[0]), splat(n2[1]));
         // −nᵢ, by line then axis.
@@ -835,9 +836,9 @@ mod avx2 {
             [splat(-n1[0]), splat(-n1[1])],
             [splat(-n2[0]), splat(-n2[1])],
         ];
-        let (level, contrast) = (splat(params[LEVEL]), splat(params[CONTRAST]));
-        let slope = splat(params[CONTRAST] * TWO_OVER_SQRT_PI * inv_scale);
-        let (cx, cy, inv_s) = (splat(params[CX]), splat(params[CY]), splat(inv_scale));
+        let (level, contrast) = (splat(params.0[LEVEL]), splat(params.0[CONTRAST]));
+        let slope = splat(params.0[CONTRAST] * TWO_OVER_SQRT_PI * inv_scale);
+        let (cx, cy, inv_s) = (splat(params.0[CX]), splat(params.0[CY]), splat(inv_scale));
         let mut tri = [_mm256_setzero_pd(); TRIANGLE];
         let mut grad = [_mm256_setzero_pd(); PARAMS];
         let mut cost = _mm256_setzero_pd();
@@ -1056,8 +1057,8 @@ mod avx2 {
     ) -> NormalEquations {
         let model = ApertureModel::new(params, curvature);
         let splat = _mm256_set1_pd;
-        let (level, contrast) = (splat(params[LEVEL]), splat(params[CONTRAST]));
-        let (cx, cy) = (splat(params[CX]), splat(params[CY]));
+        let (level, contrast) = (splat(params.0[LEVEL]), splat(params.0[CONTRAST]));
+        let (cx, cy) = (splat(params.0[CX]), splat(params.0[CY]));
         let mut tri = [_mm256_setzero_pd(); TRIANGLE];
         let mut grad = [_mm256_setzero_pd(); PARAMS];
         let mut cost = _mm256_setzero_pd();
@@ -1192,20 +1193,20 @@ fn fit_once(
     let angles = axes.map(|d| d[1].atan2(d[0]));
     // Levels by linear least squares at the initial geometry: with `A = B = 0` the residual is
     // the pixel value, so the kernel's (A, B) block is exactly those normal equations.
-    let mut params = Params::from([0.0, 0.0, angles[0], angles[1], INITIAL_SCALE, 0.0, 0.0]);
+    let mut params: Params = Vector([0.0, 0.0, angles[0], angles[1], INITIAL_SCALE, 0.0, 0.0]);
     let (jtj, grad, _) = normal_equations(win, &params);
     let (sw, se, see) = (
-        jtj[(LEVEL, LEVEL)],
-        jtj[(LEVEL, CONTRAST)],
-        jtj[(CONTRAST, CONTRAST)],
+        jtj.get(LEVEL, LEVEL),
+        jtj.get(LEVEL, CONTRAST),
+        jtj.get(CONTRAST, CONTRAST),
     );
     let det = sw * see - se * se;
     if det <= f64::EPSILON * sw * sw {
         return None;
     }
-    let contrast = (sw * grad[CONTRAST] - se * grad[LEVEL]) / det;
-    params[LEVEL] = (grad[LEVEL] - contrast * se) / sw;
-    params[CONTRAST] = contrast;
+    let contrast = (sw * grad.0[CONTRAST] - se * grad.0[LEVEL]) / det;
+    params.0[LEVEL] = (grad.0[LEVEL] - contrast * se) / sw;
+    params.0[CONTRAST] = contrast;
     // The wedge between the edges is the marker's border, so it must be dark: `B` must have
     // the sign opposite to `erf·erf` there.
     let inward = [axes[0][0] + axes[1][0], axes[0][1] + axes[1][1]];
@@ -1221,10 +1222,11 @@ fn fit_once(
     for _ in 0..MAX_ITER {
         let mut damped = jtj;
         for k in 0..PARAMS {
-            damped[(k, k)] += lambda * jtj[(k, k)].max(f64::MIN_POSITIVE);
+            let v = damped.get(k, k) + lambda * jtj.get(k, k).max(f64::MIN_POSITIVE);
+            damped.set(k, k, v);
         }
-        let mut trial = params + damped.cholesky()?.solve(&grad);
-        trial[SCALE] = trial[SCALE].max(MIN_SCALE_PX);
+        let mut trial = params + chol_solve_checked(&damped, grad)?;
+        trial.0[SCALE] = trial.0[SCALE].max(MIN_SCALE_PX);
         // The trial's normal equations carry its cost, so an accepted step (the usual case)
         // costs one pass over the window, not two.
         let (trial_jtj, trial_grad, trial_cost) = normal_equations(win, &trial);
@@ -1250,18 +1252,18 @@ fn fit_once(
     }
     let sum_w: f64 = win.weight[..win.len].iter().sum();
     let rms = (cost / (sum_w - PARAMS as f64).max(1.0)).sqrt();
-    let shaped = wrap_angle(params[T1] - angles[0]).abs() <= MAX_TURN_RAD
-        && wrap_angle(params[T2] - angles[1]).abs() <= MAX_TURN_RAD
-        && (MIN_SCALE_PX..=reach[0].max(reach[1])).contains(&params[SCALE])
-        && params[CONTRAST] * dark_sign > 0.0;
-    let described = rms <= MAX_RELATIVE_RMS * params[CONTRAST].abs();
-    let corner = [start[0] + params[CX], start[1] + params[CY]];
+    let shaped = wrap_angle(params.0[T1] - angles[0]).abs() <= MAX_TURN_RAD
+        && wrap_angle(params.0[T2] - angles[1]).abs() <= MAX_TURN_RAD
+        && (MIN_SCALE_PX..=reach[0].max(reach[1])).contains(&params.0[SCALE])
+        && params.0[CONTRAST] * dark_sign > 0.0;
+    let described = rms <= MAX_RELATIVE_RMS * params.0[CONTRAST].abs();
+    let corner = [start[0] + params.0[CX], start[1] + params.0[CY]];
     // A clipped window may let the fit run off the frame, where no pixel holds the junction
     // and the downstream probes read clamped edge pixels.
     let inside = inside_image(img, corner);
     // The window's own reach, not the requested one: a shrunk window cannot vouch for a
     // junction it does not hold.
-    let moved = params[CX].hypot(params[CY]);
+    let moved = params.0[CX].hypot(params.0[CY]);
     let held = moved <= MAX_MOVE_PX.max(0.5 * win.min_reach);
     let verdict = match (shaped, described && held) {
         (true, true) => Verdict::Accepted,
@@ -1270,7 +1272,7 @@ fn fit_once(
     };
     let junction = Junction {
         corner,
-        angles: [params[T1], params[T2]],
+        angles: [params.0[T1], params.0[T2]],
         centre: start,
         axes,
         reach,
@@ -1314,15 +1316,15 @@ impl Junction {
             return None;
         }
         let mut params = self.params;
-        (params[CX], params[CY]) = (0.0, 0.0);
-        params[SCALE] = (params[SCALE] * params[SCALE] - APERTURE_SCALE_SQ)
+        (params.0[CX], params.0[CY]) = (0.0, 0.0);
+        params.0[SCALE] = (params.0[SCALE] * params.0[SCALE] - APERTURE_SCALE_SQ)
             .max(MIN_SCALE_PX * MIN_SCALE_PX)
             .sqrt();
         let (jtj, grad, _) = normal_equations_aperture(win, &params, curvature);
-        let step = jtj.cholesky()?.solve(&grad);
-        let corner = [self.corner[0] + step[CX], self.corner[1] + step[CY]];
+        let step = chol_solve_checked(&jtj, grad)?;
+        let corner = [self.corner[0] + step.0[CX], self.corner[1] + step.0[CY]];
         // `<=` is false for a NaN step.
-        (step[CX].hypot(step[CY]) <= MAX_POLISH_MOVE_PX && inside_image(img, corner))
+        (step.0[CX].hypot(step.0[CY]) <= MAX_POLISH_MOVE_PX && inside_image(img, corner))
             .then_some(corner)
     }
 }
@@ -1532,14 +1534,14 @@ mod tests {
         ];
         let mut win = Window::empty();
         assert!(win.gather(&img, [16.5, 15.4], axes, [4.5; 2]));
-        let params = Params::from([0.1, -0.2, 0.32, 2.21, 0.9, 120.0, -80.0]);
+        let params: Params = Vector([0.1, -0.2, 0.32, 2.21, 0.9, 120.0, -80.0]);
         let (a, ga, ca) = normal_equations_portable(&win, &params);
         #[allow(unsafe_code, reason = "test of the target_feature kernel")]
         // SAFETY: AVX2 and FMA were detected above.
         let (b, gb, cb) = unsafe { avx2::normal_equations(&win, &params) };
         let close = |x: f64, y: f64| (x - y).abs() <= 1e-9 * x.abs().max(1.0);
-        assert!(a.iter().zip(b.iter()).all(|(x, y)| close(*x, *y)));
-        assert!(ga.iter().zip(gb.iter()).all(|(x, y)| close(*x, *y)));
+        assert!((0..PARAMS).all(|c| (0..PARAMS).all(|r| close(a.get(r, c), b.get(r, c)))));
+        assert!(ga.0.iter().zip(gb.0.iter()).all(|(x, y)| close(*x, *y)));
         assert!(close(ca, cb));
     }
 
@@ -1550,7 +1552,7 @@ mod tests {
             [0.3f64.cos(), 0.3f64.sin()],
             [-(2.2f64.cos()), -(2.2f64.sin())],
         ];
-        let params = Params::from([0.1, -0.2, 0.32, 2.21, 0.9, 120.0, -80.0]);
+        let params: Params = Vector([0.1, -0.2, 0.32, 2.21, 0.9, 120.0, -80.0]);
         (data, axes, params)
     }
 
@@ -1574,20 +1576,19 @@ mod tests {
             #[allow(unsafe_code, reason = "test of the target_feature kernel")]
             // SAFETY: AVX2 and FMA were detected above.
             let (b, gb, cb) = unsafe { avx2::normal_equations_aperture(&win, &params, curvature) };
-            assert!(a.iter().zip(b.iter()).all(|(x, y)| close(*x, *y)));
-            assert!(ga.iter().zip(gb.iter()).all(|(x, y)| close(*x, *y)));
+            assert!((0..PARAMS).all(|c| (0..PARAMS).all(|r| close(a.get(r, c), b.get(r, c)))));
+            assert!(ga.0.iter().zip(gb.0.iter()).all(|(x, y)| close(*x, *y)));
             assert!(close(ca, cb));
             // The premise: the aperture and the bend each change the normal equations.
             let (c, _, _) = normal_equations_portable(&win, &params);
-            assert!(a.iter().zip(c.iter()).any(|(x, y)| !close(*x, *y)));
+            assert!(
+                (0..PARAMS).any(|col| (0..PARAMS).any(|r| !close(a.get(r, col), c.get(r, col))))
+            );
         }
         let (straight, _, _) = normal_equations_aperture_portable(&win, &params, [0.0; 2]);
         let (bent, _, _) = normal_equations_aperture_portable(&win, &params, [0.004, -0.007]);
         assert!(
-            straight
-                .iter()
-                .zip(bent.iter())
-                .any(|(x, y)| !close(*x, *y))
+            (0..PARAMS).any(|c| (0..PARAMS).any(|r| !close(straight.get(r, c), bent.get(r, c))))
         );
     }
 
@@ -1604,9 +1605,9 @@ mod tests {
         let img = ImageView::new(&data, 32, 32, 32).unwrap();
         let mut win = Window::empty();
         assert!(win.gather(&img, [16.5, 15.4], axes, [4.5; 2]));
-        let near_axis = Params::from([0.1, -0.2, 0.004, 1.5712, 0.45, 120.0, -80.0]);
+        let near_axis: Params = Vector([0.1, -0.2, 0.004, 1.5712, 0.45, 120.0, -80.0]);
         // The premise of the last case: both of its lines hold their narrow box.
-        for t in [near_axis[T1], near_axis[T2]] {
+        for t in [near_axis.0[T1], near_axis.0[T2]] {
             let n = normal(t);
             assert!(n[0].abs().min(n[1].abs()) < MIN_APERTURE_RATIO);
         }
@@ -1618,15 +1619,15 @@ mod tests {
         ] {
             let (_, grad, _) = normal_equations_aperture_portable(&win, &params, curvature);
             for k in 0..PARAMS {
-                let step = 1e-6 * params[k].abs().max(1.0);
+                let step = 1e-6 * params.0[k].abs().max(1.0);
                 let cost = |sign: f64| {
                     let mut moved = params;
-                    moved[k] += sign * step;
+                    moved.0[k] += sign * step;
                     normal_equations_aperture_portable(&win, &moved, curvature).2
                 };
                 // cost = Σ w·r² with r = value − μ, so ∂cost/∂p = −2·JᵀWr.
                 let numeric = (cost(1.0) - cost(-1.0)) / (2.0 * step);
-                let analytic = -2.0 * grad[k];
+                let analytic = -2.0 * grad.0[k];
                 assert!(
                     (numeric - analytic).abs() <= 1e-4 * numeric.abs().max(1.0),
                     "parameter {k}: {numeric} against {analytic} ({params:?}, {curvature:?})"
@@ -1640,8 +1641,10 @@ mod tests {
     fn aperture_value(angles: [f64; 2], scale: f64, offset: [f64; 2]) -> f64 {
         let mut win = Window::empty();
         (win.dx[0], win.dy[0], win.weight[0], win.len) = (offset[0], offset[1], 1.0, 1);
-        let params = Params::from([0.0, 0.0, angles[0], angles[1], scale, 0.0, 1.0]);
-        -normal_equations_aperture_portable(&win, &params, [0.0; 2]).1[LEVEL]
+        let params: Params = Vector([0.0, 0.0, angles[0], angles[1], scale, 0.0, 1.0]);
+        -normal_equations_aperture_portable(&win, &params, [0.0; 2])
+            .1
+            .0[LEVEL]
     }
 
     /// `erf·erf` averaged over the unit pixel at `offset`, by 256 × 256 midpoints.
@@ -1891,7 +1894,7 @@ mod tests {
             centre,
             axes: [[1.0, 0.0], [0.0, 1.0]],
             reach: [1.0; 2],
-            params: Params::zeros(),
+            params: crate::linalg::zeros_vec(),
         }
     }
 

@@ -8,11 +8,14 @@
 use crate::batch::{DetectionBatch, Point2f, Pose6D};
 use crate::image::ImageView;
 
+use crate::linalg::{
+    Mat6, Vec6, chol_solve_checked, mat_all_finite, mat2, mat3, mat3_from_cols, mat3_to_cols,
+    normalize2, normalize3, try_inverse_2x2, vec2, vec3, zeros_mat, zeros_vec,
+};
 use helicoid::{Chart, Decoupled, Jac, LieGroup, Quat, SE3, SEn3Jac, SO3, Twist};
 use helicoid_linalg::{
-    Mat3, Matrix, Point, StridedMut, Vec3, Vector, nearest_rotation as polar_nearest_rotation,
+    Mat2, Mat3, Matrix, Point, StridedMut, Vec3, Vector, nearest_rotation as polar_nearest_rotation,
 };
-use nalgebra::{Matrix2, Matrix3, Matrix6, Rotation3, UnitQuaternion, Vector3, Vector6};
 
 /// Lens distortion coefficients stored alongside the intrinsic parameters.
 ///
@@ -150,14 +153,14 @@ impl CameraIntrinsics {
 
     /// Convert to a 3x3 matrix.
     #[must_use]
-    pub fn as_matrix(&self) -> Matrix3<f64> {
-        Matrix3::new(self.fx, 0.0, self.cx, 0.0, self.fy, self.cy, 0.0, 0.0, 1.0)
+    pub fn as_matrix(&self) -> Mat3<f64> {
+        mat3(self.fx, 0.0, self.cx, 0.0, self.fy, self.cy, 0.0, 0.0, 1.0)
     }
 
     /// Get inverse matrix.
     #[must_use]
-    pub fn inv_matrix(&self) -> Matrix3<f64> {
-        Matrix3::new(
+    pub fn inv_matrix(&self) -> Mat3<f64> {
+        mat3(
             1.0 / self.fx,
             0.0,
             -self.cx / self.fx,
@@ -301,18 +304,18 @@ impl CameraIntrinsics {
 )]
 pub struct Pose(SE3<f64>);
 
-/// `Pose`'s serialized form, unchanged from when it stored the matrix.
+/// `Pose`'s serialized form, stored as column-major 3×3 rotation + translation.
 #[cfg(feature = "serde")]
 #[derive(serde::Serialize, serde::Deserialize)]
 struct SerializedPose {
-    rotation: Matrix3<f64>,
-    translation: Vector3<f64>,
+    rotation: [[f64; 3]; 3],
+    translation: [f64; 3],
 }
 
 #[cfg(feature = "serde")]
 impl From<SerializedPose> for Pose {
     fn from(m: SerializedPose) -> Self {
-        Self::new(m.rotation, m.translation)
+        Self::new(mat3_from_cols(m.rotation), Vector(m.translation))
     }
 }
 
@@ -320,8 +323,8 @@ impl From<SerializedPose> for Pose {
 impl From<Pose> for SerializedPose {
     fn from(p: Pose) -> Self {
         Self {
-            rotation: p.rotation_matrix(),
-            translation: p.translation(),
+            rotation: mat3_to_cols(&p.rotation_matrix()),
+            translation: p.translation().0,
         }
     }
 }
@@ -330,14 +333,14 @@ impl From<Pose> for SerializedPose {
 /// and what IPPE produces.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PoseMatrix {
-    pub r: Matrix3<f64>,
-    pub t: Vector3<f64>,
+    pub r: Mat3<f64>,
+    pub t: Vec3<f64>,
 }
 
 impl PoseMatrix {
     #[inline]
-    pub(crate) fn apply(&self, p: &Vector3<f64>) -> Vector3<f64> {
-        self.r * p + self.t
+    pub(crate) fn apply(&self, p: &Vec3<f64>) -> Vec3<f64> {
+        self.r * *p + self.t
     }
 }
 
@@ -348,59 +351,30 @@ impl From<PoseMatrix> for Pose {
     }
 }
 
-#[inline]
-fn vec3_to_na(v: Vec3<f64>) -> Vector3<f64> {
-    Vector3::new(v.0[0], v.0[1], v.0[2])
-}
-
-#[inline]
-fn vec3_from_na(v: &Vector3<f64>) -> Vec3<f64> {
-    Vector([v.x, v.y, v.z])
-}
-
 impl Pose {
     /// From a rotation matrix and a translation.
     ///
     /// `rotation` must be a rotation matrix: it is converted to a quaternion by Shepperd's
     /// closed form, which is not a projection onto SO(3).
     #[must_use]
-    pub fn new(rotation: Matrix3<f64>, translation: Vector3<f64>) -> Self {
-        let r = Mat3::from_cols(core::array::from_fn(|c| {
-            Vector([rotation[(0, c)], rotation[(1, c)], rotation[(2, c)]])
-        }));
-        Self(SE3::from_rt(
-            SO3::from_matrix(&r),
-            vec3_from_na(&translation),
-        ))
+    pub fn new(rotation: Mat3<f64>, translation: Vec3<f64>) -> Self {
+        Self(SE3::from_rt(SO3::from_matrix(&rotation), translation))
     }
 
     /// Create a pose by projecting an arbitrary or approximate 3×3 matrix onto SO(3)
     /// via Frobenius-nearest polar iteration ([`nearest_rotation`]).
     #[must_use]
-    pub fn from_matrix_nearest(rotation: &Matrix3<f64>, translation: Vector3<f64>) -> Self {
-        let r = Mat3::from_cols(core::array::from_fn(|c| {
-            Vector([rotation[(0, c)], rotation[(1, c)], rotation[(2, c)]])
-        }));
-        let nearest = polar_nearest_rotation(&r);
-        Self(SE3::from_rt(
-            SO3::from_matrix(&nearest),
-            vec3_from_na(&translation),
-        ))
+    pub fn from_matrix_nearest(rotation: &Mat3<f64>, translation: Vec3<f64>) -> Self {
+        let nearest = polar_nearest_rotation(rotation);
+        Self(SE3::from_rt(SO3::from_matrix(&nearest), translation))
     }
 
     /// From a unit quaternion and a translation.
     #[must_use]
-    pub fn from_quaternion(rotation: &UnitQuaternion<f64>, translation: Vector3<f64>) -> Self {
-        let q = rotation.quaternion();
-        let q = Quat {
-            w: q.w,
-            x: q.i,
-            y: q.j,
-            z: q.k,
-        };
+    pub fn from_quaternion(rotation: &Quat<f64>, translation: Vec3<f64>) -> Self {
         Self(SE3::from_rt(
-            SO3::from_quat_unchecked(q),
-            vec3_from_na(&translation),
+            SO3::from_quat_unchecked(*rotation),
+            translation,
         ))
     }
 
@@ -447,9 +421,8 @@ impl Pose {
     /// The rotation `R` as a matrix, formed from the stored quaternion on each call.
     #[inline]
     #[must_use]
-    pub fn rotation_matrix(&self) -> Matrix3<f64> {
-        let r = self.0.rotation().to_matrix();
-        Matrix3::from_fn(|i, j| r.get(i, j))
+    pub fn rotation_matrix(&self) -> Mat3<f64> {
+        self.0.rotation().to_matrix()
     }
 
     /// The pose in matrix form, the rotation formed once.
@@ -465,32 +438,31 @@ impl Pose {
     /// The rotation as a unit quaternion.
     #[inline]
     #[must_use]
-    pub fn quaternion(&self) -> UnitQuaternion<f64> {
-        let q = self.0.rotation().quat();
-        UnitQuaternion::new_unchecked(nalgebra::Quaternion::new(q.w, q.x, q.y, q.z))
+    pub fn quaternion(&self) -> Quat<f64> {
+        self.0.rotation().quat()
     }
 
     /// The translation `t`.
     #[inline]
     #[must_use]
-    pub fn translation(&self) -> Vector3<f64> {
-        vec3_to_na(self.0.translation())
+    pub fn translation(&self) -> Vec3<f64> {
+        self.0.translation()
     }
 
     /// The same rotation with translation `t`.
     #[inline]
     #[must_use]
-    pub fn with_translation(&self, t: Vector3<f64>) -> Self {
-        Self(SE3::from_rt(self.0.rotation(), vec3_from_na(&t)))
+    pub fn with_translation(&self, t: Vec3<f64>) -> Self {
+        Self(SE3::from_rt(self.0.rotation(), t))
     }
 
     /// Transform a 3D point from tag body coordinates to camera coordinates:
     /// `p_cam = R · p + t`.
     #[inline]
     #[must_use]
-    pub fn transform_point(&self, point: &Vector3<f64>) -> Vector3<f64> {
-        let p = self.0 * Point([point.x, point.y, point.z]);
-        Vector3::new(p.0[0], p.0[1], p.0[2])
+    pub fn transform_point(&self, point: &Vec3<f64>) -> Vec3<f64> {
+        let p = self.0 * Point(point.0);
+        Vector(p.0)
     }
 
     /// Inverse action: transform a 3D point from camera coordinates back into
@@ -500,29 +472,29 @@ impl Pose {
     /// rotating, which avoids catastrophic cancellation when `‖t‖ ≫ ‖p‖`.
     #[inline]
     #[must_use]
-    pub fn inverse_transform_point(&self, point: &Vector3<f64>) -> Vector3<f64> {
-        let p = self.0.inv_act(Point([point.x, point.y, point.z]));
-        Vector3::new(p.0[0], p.0[1], p.0[2])
+    pub fn inverse_transform_point(&self, point: &Vec3<f64>) -> Vec3<f64> {
+        let p = self.0.inv_act(Point(point.0));
+        Vector(p.0)
     }
 
     /// Project a 3D point into the image using this pose and intrinsics, applying
     /// the intrinsics' distortion model (identity for [`DistortionCoeffs::None`],
     /// so undistorted results are unchanged).
     #[must_use]
-    pub fn project(&self, point: &Vector3<f64>, intrinsics: &CameraIntrinsics) -> [f64; 2] {
+    pub fn project(&self, point: &Vec3<f64>, intrinsics: &CameraIntrinsics) -> [f64; 2] {
         let p_cam = self.transform_point(point);
-        let z = p_cam.z.max(1e-4);
-        intrinsics.distort_normalized(p_cam.x / z, p_cam.y / z)
+        let z = p_cam.0[2].max(1e-4);
+        intrinsics.distort_normalized(p_cam.0[0] / z, p_cam.0[1] / z)
     }
 
     /// Apply right (body-frame) perturbation `δ = [ω; v]`: `R' = R · Exp(ω)`, `t' = t + R · v`.
     /// Decouples rotation from translation in normal equations for symmetric object points.
     #[inline]
     #[must_use]
-    pub(crate) fn retract(&self, delta: &Vector6<f64>) -> Self {
+    pub(crate) fn retract(&self, delta: &Vec6) -> Self {
         let step = Twist {
-            phi: Vector([delta[0], delta[1], delta[2]]),
-            rho: [Vector([delta[3], delta[4], delta[5]])],
+            phi: Vector([delta.0[0], delta.0[1], delta.0[2]]),
+            rho: [Vector([delta.0[3], delta.0[4], delta.0[5]])],
         };
         Self(Decoupled::at(&self.0).retract(&step))
     }
@@ -547,12 +519,14 @@ impl Pose {
     /// This is `helicoid`'s adjoint, densified: the same matrix the covariance reframes apply,
     /// so a test of this one is a test of theirs.
     #[must_use]
-    pub fn adjoint(&self) -> Matrix6<f64> {
-        let mut ad = Matrix6::zeros();
+    pub fn adjoint(&self) -> Mat6 {
+        let mut buf = [0.0_f64; 36];
         self.0
             .adjoint()
-            .write_dense(&mut StridedMut::col_major(ad.as_mut_slice(), 6, 6));
-        ad
+            .write_dense(&mut StridedMut::col_major(&mut buf, 6, 6));
+        Matrix::from_cols(core::array::from_fn(|c| {
+            Vector(core::array::from_fn(|r| buf[c * 6 + r]))
+        }))
     }
 
     /// Reframe a 6×6 pose covariance from the **camera** (left/spatial) tangent to
@@ -584,42 +558,26 @@ fn sandwich(ad: &SEn3Jac<f64, 1>, cov: &[[f64; 6]; 6]) -> [[f64; 6]; 6] {
 
 /// Fills the lower triangle of a 6×6 normal-equations matrix from its upper triangle.
 #[inline]
-pub(crate) fn symmetrize_jtj6(jtj: &mut Matrix6<f64>) {
+pub(crate) fn symmetrize_jtj6(jtj: &mut Mat6) {
     for r in 1..6 {
         for c in 0..r {
-            jtj[(r, c)] = jtj[(c, r)];
+            jtj.set(r, c, jtj.get(c, r));
         }
     }
 }
 
-/// One row of the SE(3) **right** (body-frame) perturbation Jacobian for a pixel
-/// coordinate, given the body-frame projection gradient `dq = Rᵀ·∂proj/∂P_cam`
-/// and the body point `pb`. Layout ξ = [ω; v]: the rotation columns are the
-/// cross-product `dq·(−[pb]_×)`, the translation columns are `dq`. This is the single
-/// definition of the sign-sensitive rotation-row math, verified by
-/// `corner_normal_equations_gradient_is_descent` and `test_jacobian_rotation_rows`.
 #[inline]
-pub(crate) fn body_frame_row(dq: &Vector3<f64>, pb: &Vector3<f64>) -> Vector6<f64> {
-    Vector6::new(
-        -(dq[1] * pb.z - dq[2] * pb.y),
-        -(dq[2] * pb.x - dq[0] * pb.z),
-        -(dq[0] * pb.y - dq[1] * pb.x),
-        dq[0],
-        dq[1],
-        dq[2],
-    )
+pub(crate) fn body_frame_row(dq: &Vec3<f64>, pb: &Vec3<f64>) -> Vec6 {
+    Vector([
+        -(dq.0[1] * pb.0[2] - dq.0[2] * pb.0[1]),
+        -(dq.0[2] * pb.0[0] - dq.0[0] * pb.0[2]),
+        -(dq.0[0] * pb.0[1] - dq.0[1] * pb.0[0]),
+        dq.0[0],
+        dq.0[1],
+        dq.0[2],
+    ])
 }
 
-/// Distortion-aware projected pixel `[u, v]` **and** its gradient `∂[u,v]/∂P_cam`
-/// at a normalized camera-frame point `(xn, yn) = (x/z, y/z)` with `z_inv = 1/z`.
-///
-/// The single projection+Jacobian used by **every** pose LM. It routes through the
-/// intrinsics' distortion map (`distort_normalized` / `distortion_jacobian`), so
-/// the chain-rule gradient is `diag(fx,fy) · J_dist · J_normalize`. For
-/// [`DistortionCoeffs::None`] the distortion map is the identity and the Jacobian
-/// is `diag(1,1)`, so this reduces **exactly** to the pinhole projection
-/// (`fx·xn+cx`) and pinhole gradient (`[fx·z_inv, 0, −fx·xn·z_inv]`) — i.e. it is
-/// byte-identical to the previous pinhole path on undistorted cameras.
 #[inline]
 #[must_use]
 pub(crate) fn projection_and_gradient(
@@ -627,15 +585,15 @@ pub(crate) fn projection_and_gradient(
     xn: f64,
     yn: f64,
     z_inv: f64,
-) -> ([f64; 2], Vector3<f64>, Vector3<f64>) {
+) -> ([f64; 2], Vec3<f64>, Vec3<f64>) {
     let uv = intrinsics.distort_normalized(xn, yn);
     let jd = intrinsics.distortion_jacobian(xn, yn);
-    let du_dp = Vector3::new(
+    let du_dp = vec3(
         intrinsics.fx * jd[0][0] * z_inv,
         intrinsics.fx * jd[0][1] * z_inv,
         -intrinsics.fx * (jd[0][0] * xn + jd[0][1] * yn) * z_inv,
     );
-    let dv_dp = Vector3::new(
+    let dv_dp = vec3(
         intrinsics.fy * jd[1][0] * z_inv,
         intrinsics.fy * jd[1][1] * z_inv,
         -intrinsics.fy * (jd[1][0] * xn + jd[1][1] * yn) * z_inv,
@@ -643,97 +601,72 @@ pub(crate) fn projection_and_gradient(
     (uv, du_dp, dv_dp)
 }
 
-/// Shared body-frame (right-perturbation) SE(3) normal-equations accumulator used
-/// by **every** pose LM (corner unweighted/weighted and the three `board.rs`
-/// solvers). Construct once from the linearization rotation (captures `Rᵀ`), `add`
-/// each correspondence with its already-computed projection gradient — so the
-/// distortion model is the caller's choice and this stays frame-canonical without
-/// pinning pinhole — then `finish` for the symmetric `(JᵀWJ, JᵀWr)`.
-///
-/// Only the upper triangle of `JᵀWJ` is accumulated (exploiting its symmetry);
-/// `finish` mirrors it. This retires the four hand-transcribed copies of the
-/// Jacobian-row + normal-equations math the right-perturbation migration had
-/// spread across the solvers.
 pub(crate) struct BodyFrameNormalEquations {
-    jtj: Matrix6<f64>,
-    jtr: Vector6<f64>,
-    rt: Matrix3<f64>,
+    jtj: Mat6,
+    jtr: Vec6,
+    rt: Mat3<f64>,
 }
 
 impl BodyFrameNormalEquations {
     #[inline]
-    pub(crate) fn new(rotation: &Matrix3<f64>) -> Self {
+    pub(crate) fn new(rotation: &Mat3<f64>) -> Self {
         Self {
-            jtj: Matrix6::zeros(),
-            jtr: Vector6::zeros(),
+            jtj: zeros_mat(),
+            jtr: zeros_vec(),
             rt: rotation.transpose(),
         }
     }
 
-    /// Accumulate one correspondence. `pb` = body (object) point; `du_dp`/`dv_dp` =
-    /// `∂[u,v]/∂P_cam` (pinhole or distortion-aware, computed by the caller);
-    /// `[res_u, res_v]` = pixel residual; `w` = 2×2 information·robust weight
-    /// (`Matrix2::identity()` for the unweighted GN steps).
     #[inline]
     pub(crate) fn add(
         &mut self,
-        pb: &Vector3<f64>,
-        du_dp: &Vector3<f64>,
-        dv_dp: &Vector3<f64>,
+        pb: &Vec3<f64>,
+        du_dp: &Vec3<f64>,
+        dv_dp: &Vec3<f64>,
         res_u: f64,
         res_v: f64,
-        w: &Matrix2<f64>,
+        w: &Mat2<f64>,
     ) {
-        let row_u = body_frame_row(&(self.rt * du_dp), pb);
-        let row_v = body_frame_row(&(self.rt * dv_dp), pb);
-        let (w00, w01, w10, w11) = (w[(0, 0)], w[(0, 1)], w[(1, 0)], w[(1, 1)]);
-        // JᵀWr = row_u·(W r)_u + row_v·(W r)_v
-        self.jtr += row_u * (w00 * res_u + w01 * res_v) + row_v * (w10 * res_u + w11 * res_v);
-        // JᵀWJ upper triangle, symmetrized in `finish`. The four weighted outer products
-        // `w₀₀uuᵀ + w₁₁vvᵀ + w₀₁uvᵀ + w₁₀vuᵀ` are `u pᵀ + v qᵀ` with `p = w₀₀u + w₀₁v` and
-        // `q = w₁₀u + w₁₁v`: two multiplies per entry instead of eight.
-        // The triangle's bounds are constants, so the loop unrolls to 21 straight-line updates:
-        // measured 18 ns per call, against 20 ns for the full 6×6 (36 updates) and 57 ns for
-        // two nalgebra `ger` rank-1 updates.
-        let p = row_u * w00 + row_v * w01;
-        let q = row_u * w10 + row_v * w11;
+        let row_u = body_frame_row(&(self.rt * *du_dp), pb);
+        let row_v = body_frame_row(&(self.rt * *dv_dp), pb);
+        let (w00, w01, w10, w11) = (w.get(0, 0), w.get(0, 1), w.get(1, 0), w.get(1, 1));
+        self.jtr = self.jtr
+            + row_u.scale(w00 * res_u + w01 * res_v)
+            + row_v.scale(w10 * res_u + w11 * res_v);
+        let p = row_u.scale(w00) + row_v.scale(w01);
+        let q = row_u.scale(w10) + row_v.scale(w11);
         for i in 0..6 {
             for j in i..6 {
-                self.jtj[(i, j)] += row_u[i] * p[j] + row_v[i] * q[j];
+                let val = self.jtj.get(i, j) + row_u.0[i] * p.0[j] + row_v.0[i] * q.0[j];
+                self.jtj.set(i, j, val);
             }
         }
     }
 
-    /// Accumulate one residual measured along the unit direction `n`: the 1-D residual
-    /// `res = n·r` with weight `w`, i.e. [`Self::add`] with the rank-1 `W = w·n nᵀ`.
-    ///
-    /// The Jacobian row is linear in the projection gradient, so `n₀·rowᵤ + n₁·rowᵥ` is the
-    /// row of `n₀·∂u/∂P + n₁·∂v/∂P`: one row and one rank-1 update where [`Self::add`] builds
-    /// two rows and a rank-2 update. Equal to it up to rounding, at half the cost (measured
-    /// 9.6 ns against 18 ns per call).
     #[inline]
     pub(crate) fn add_along(
         &mut self,
-        pb: &Vector3<f64>,
-        du_dp: &Vector3<f64>,
-        dv_dp: &Vector3<f64>,
+        pb: &Vec3<f64>,
+        du_dp: &Vec3<f64>,
+        dv_dp: &Vec3<f64>,
         n: [f64; 2],
         res: f64,
         w: f64,
     ) {
-        let row = body_frame_row(&(self.rt * (du_dp * n[0] + dv_dp * n[1])), pb);
-        let w_row = row * w;
-        self.jtr += w_row * res;
+        let row = body_frame_row(&(self.rt * (du_dp.scale(n[0]) + dv_dp.scale(n[1]))), pb);
+        let w_row = row.scale(w);
+        self.jtr = self.jtr + w_row.scale(res);
         for i in 0..6 {
             for j in i..6 {
-                self.jtj[(i, j)] += row[i] * w_row[j];
+                let val = self.jtj.get(i, j) + row.0[i] * w_row.0[j];
+                self.jtj.set(i, j, val);
             }
         }
     }
 
     /// Symmetrize and return `(JᵀWJ, JᵀWr)`.
     #[inline]
-    pub(crate) fn finish(mut self) -> (Matrix6<f64>, Vector6<f64>) {
+    pub(crate) fn finish(mut self) -> (Mat6, Vec6) {
         symmetrize_jtj6(&mut self.jtj);
         (self.jtj, self.jtr)
     }
@@ -831,9 +764,9 @@ pub(crate) fn nielsen_lm<NE>(
     initial_pose: Pose,
     cfg: &NielsenConfig,
     normal_equations: NE,
-) -> (Pose, Matrix6<f64>)
+) -> (Pose, Mat6)
 where
-    NE: Fn(&Pose) -> (Matrix6<f64>, Vector6<f64>, f64),
+    NE: Fn(&Pose) -> (Mat6, Vec6, f64),
 {
     let mut pose = initial_pose;
     let mut lambda = cfg.lambda0;
@@ -843,17 +776,21 @@ where
 
     for _ in 0..cfg.max_iters {
         // Gate 1: gradient convergence — stationary point.
-        if jtr.amax() < cfg.grad_tol {
+        let grad_inf = jtr.0.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+        if grad_inf < cfg.grad_tol {
             break;
         }
 
         // Marquardt damping D = max(diag, floor); solve (JᵀWJ + λD) δ = JᵀWr.
-        let d = Vector6::from_fn(|k, _| jtj[(k, k)].max(cfg.damping_floor));
+        let d: Vec6 = Vector(core::array::from_fn(|k| {
+            jtj.get(k, k).max(cfg.damping_floor)
+        }));
         let mut damped = jtj;
         for k in 0..6 {
-            damped[(k, k)] += lambda * d[k];
+            let v = damped.get(k, k) + lambda * d.0[k];
+            damped.set(k, k, v);
         }
-        let Some(chol) = damped.cholesky() else {
+        let Some(delta) = chol_solve_checked(&damped, jtr) else {
             chol_failures += 1;
             if chol_failures >= cfg.max_chol_failures {
                 break;
@@ -863,10 +800,12 @@ where
             continue;
         };
         chol_failures = 0;
-        let delta = chol.solve(&jtr);
 
         // Nielsen gain ratio ρ = actual / predicted (Madsen eq. 3.9, damping D).
-        let predicted = 0.5 * delta.dot(&(lambda * d.component_mul(&delta) + jtr));
+        let rhs = Vector(core::array::from_fn(|k| {
+            lambda * d.0[k] * delta.0[k] + jtr.0[k]
+        }));
+        let predicted = 0.5 * delta.dot(rhs);
 
         // Gate 3: the model predicts no reduction worth measuring. Such a step was
         // always rejected (ρ := 0), and a rejection only grows λ with `D` and `JᵀWr`
@@ -931,24 +870,18 @@ where
 /// explicit and immune to future refactors.
 #[inline]
 #[must_use]
-pub fn quat_from_so3(r: Matrix3<f64>) -> UnitQuaternion<f64> {
-    let rot = Rotation3::from_matrix_unchecked(r);
-    UnitQuaternion::from_rotation_matrix(&rot)
+pub fn quat_from_so3(r: Mat3<f64>) -> Quat<f64> {
+    SO3::from_matrix(&r).quat()
 }
 
 /// Frobenius-nearest rotation of a 3×3 matrix projected onto SO(3).
 ///
 /// Uses Newton's polar iteration via `helicoid_linalg::nearest_rotation` to project
-/// an arbitrary finite 3×3 matrix onto SO(3), dominating `Rotation3::from_matrix_eps`
-/// and Sophus `fitToSO3`.
+/// an arbitrary finite 3×3 matrix onto SO(3).
 #[inline]
 #[must_use]
-pub fn nearest_rotation(m: &Matrix3<f64>) -> Matrix3<f64> {
-    let mat = Mat3::from_cols(core::array::from_fn(|c| {
-        Vector([m[(0, c)], m[(1, c)], m[(2, c)]])
-    }));
-    let r = polar_nearest_rotation(&mat);
-    Matrix3::from_fn(|i, j| r.get(i, j))
+pub fn nearest_rotation(m: &Mat3<f64>) -> Mat3<f64> {
+    polar_nearest_rotation(m)
 }
 
 /// Estimate a tag's 6-DoF pose from its four detected image corners.
@@ -992,7 +925,7 @@ pub fn estimate_tag_pose_with_config(
     tag_size: f64,
     img: Option<&ImageView>,
     config: &crate::config::DetectorConfig,
-    external_covariances: Option<&[Matrix2<f64>; 4]>,
+    external_covariances: Option<&[Mat2<f64>; 4]>,
 ) -> (Option<Pose>, Option<[[f64; 6]; 6]>) {
     let thresholds = ConsistencyThresholds::from_fpr(
         config.pose_consistency_fpr,
@@ -1124,7 +1057,7 @@ pub(crate) fn estimate_tag_pose_with_diagnostics(
     tag_size: f64,
     img: Option<&ImageView>,
     config: &crate::config::DetectorConfig,
-    external_covariances: Option<&[Matrix2<f64>; 4]>,
+    external_covariances: Option<&[Mat2<f64>; 4]>,
     thresholds: Option<ConsistencyThresholds>,
 ) -> (Option<Pose>, Option<[[f64; 6]; 6]>, PoseDiagnostics) {
     // For distorted cameras, IPPE runs in ideal space; LM residuals run in
@@ -1136,12 +1069,13 @@ pub(crate) fn estimate_tag_pose_with_diagnostics(
     let Some(h_poly) = crate::decoder::Homography::square_to_quad(&ideal_corners) else {
         return (None, None, PoseDiagnostics::empty());
     };
-    let h_pixel = h_poly.h;
-    let h_norm = intrinsics.inv_matrix() * h_pixel;
-    let scaler = 2.0 / tag_size;
-    let mut h_metric = h_norm;
-    h_metric.column_mut(0).scale_mut(scaler);
-    h_metric.column_mut(1).scale_mut(scaler);
+    let h_norm = intrinsics.inv_matrix() * h_poly.h;
+    let s = 2.0 / tag_size;
+    let h_metric = Matrix::from_cols([
+        h_norm.col(0).scale(s),
+        h_norm.col(1).scale(s),
+        h_norm.col(2),
+    ]);
 
     let Some(candidates) = solve_ippe_square(&h_metric) else {
         return (None, None, PoseDiagnostics::empty());
@@ -1208,13 +1142,13 @@ pub(crate) fn estimate_tag_pose_with_diagnostics(
     // last resort and is dead code under the invariant.
     let outlier_corner_idx = match (covariances.as_ref(), config.outlier_drop_d2_threshold) {
         (Some(covs), threshold) if threshold > 0.0 => {
-            let info_matrices: [Matrix2<f64>; 4] = core::array::from_fn(|i| {
+            let info_matrices: [Mat2<f64>; 4] = core::array::from_fn(|i| {
                 debug_assert!(
-                    covs[i].try_inverse().is_some(),
+                    try_inverse_2x2(&covs[i]).is_some(),
                     "Tikhonov invariant violated: per-corner Σ_c[{i}] is singular; \
                      `finalize_corner_covariance` is supposed to guarantee PD output",
                 );
-                covs[i].try_inverse().unwrap_or_else(Matrix2::identity)
+                try_inverse_2x2(&covs[i]).unwrap_or_else(Mat2::identity)
             });
             match maybe_drop_outlier_corner(
                 intrinsics,
@@ -1295,7 +1229,7 @@ fn maybe_drop_outlier_corner(
     intrinsics: &CameraIntrinsics,
     corners: &[[f64; 2]; 4],
     tag_size: f64,
-    info_matrices: &[Matrix2<f64>; 4],
+    info_matrices: &[Mat2<f64>; 4],
     refined_pose: Pose,
     threshold: f64,
 ) -> Option<(u8, Pose, [[f64; 6]; 6])> {
@@ -1330,7 +1264,7 @@ fn maybe_drop_outlier_corner(
     }
 
     let mut masked_info = *info_matrices;
-    masked_info[i_worst] = Matrix2::zeros();
+    masked_info[i_worst] = zeros_mat();
     let (pose_3, cov_3) = crate::pose_weighted::refine_pose_lm_weighted_with_info(
         intrinsics,
         corners,
@@ -1374,8 +1308,8 @@ fn build_lm_covariances(
     img: Option<&ImageView>,
     ideal_corners: &[[f64; 2]; 4],
     h_poly: &crate::decoder::Homography,
-    external_covariances: Option<&[Matrix2<f64>; 4]>,
-) -> Option<[Matrix2<f64>; 4]> {
+    external_covariances: Option<&[Mat2<f64>; 4]>,
+) -> Option<[Mat2<f64>; 4]> {
     if let Some(ext) = external_covariances {
         return Some(*ext);
     }
@@ -1395,9 +1329,9 @@ fn build_lm_covariances(
 /// model that's independent of the LM's per-corner weighting so the
 /// gate's χ²(2) calibration stays meaningful.
 #[inline]
-fn isotropic_info_matrices(sigma_px: f64) -> [Matrix2<f64>; 4] {
+fn isotropic_info_matrices(sigma_px: f64) -> [Mat2<f64>; 4] {
     let inv_var = 1.0 / (sigma_px * sigma_px).max(1e-6);
-    [Matrix2::new(inv_var, 0.0, 0.0, inv_var); 4]
+    [mat2(inv_var, 0.0, 0.0, inv_var); 4]
 }
 
 /// Maximum acceptable per-corner condition number `λ_max / λ_min` for the
@@ -1416,10 +1350,10 @@ const SELECTOR_MAX_CONDITION_NUMBER: f64 = 100.0;
 /// [`SELECTOR_MAX_CONDITION_NUMBER`]. The `lmin > 1e-12` check covers
 /// degenerate / non-PD cases (`det <= 0` ⇒ `λ_min <= 0`).
 #[inline]
-fn info_matrices_well_conditioned(info: &[Matrix2<f64>; 4]) -> bool {
+fn info_matrices_well_conditioned(info: &[Mat2<f64>; 4]) -> bool {
     for m in info {
-        let trace = m[(0, 0)] + m[(1, 1)];
-        let det = m[(0, 0)] * m[(1, 1)] - m[(0, 1)] * m[(1, 0)];
+        let trace = m.get(0, 0) + m.get(1, 1);
+        let det = m.get(0, 0) * m.get(1, 1) - m.get(0, 1) * m.get(1, 0);
         let disc = (trace * trace - 4.0 * det).max(0.0).sqrt();
         let lmax = 0.5 * (trace + disc);
         let lmin = 0.5 * (trace - disc);
@@ -1441,9 +1375,9 @@ fn info_matrices_well_conditioned(info: &[Matrix2<f64>; 4]) -> bool {
 /// are guarded by the condition-number check.
 #[inline]
 fn pick_selector_info(
-    covariances: Option<&[Matrix2<f64>; 4]>,
-    fallback: &[Matrix2<f64>; 4],
-) -> [Matrix2<f64>; 4] {
+    covariances: Option<&[Mat2<f64>; 4]>,
+    fallback: &[Mat2<f64>; 4],
+) -> [Mat2<f64>; 4] {
     let Some(covs) = covariances else {
         return *fallback;
     };
@@ -1452,12 +1386,12 @@ fn pick_selector_info(
     // unreachable on production kernel output. The `info_matrices_well_
     // conditioned` check below provides an additional condition-number
     // safety net even when invertibility is guaranteed.
-    let info: [Matrix2<f64>; 4] = core::array::from_fn(|i| {
+    let info: [Mat2<f64>; 4] = core::array::from_fn(|i| {
         debug_assert!(
-            covs[i].try_inverse().is_some(),
+            try_inverse_2x2(&covs[i]).is_some(),
             "Tikhonov invariant violated: per-corner Σ_c[{i}] is singular",
         );
-        covs[i].try_inverse().unwrap_or_else(Matrix2::identity)
+        try_inverse_2x2(&covs[i]).unwrap_or_else(Mat2::identity)
     });
     if info_matrices_well_conditioned(&info) {
         info
@@ -1474,7 +1408,7 @@ fn pick_selector_info(
 fn disabled_branch_diagnostics(
     intrinsics: &CameraIntrinsics,
     corners: &[[f64; 2]; 4],
-    info_matrices: &[Matrix2<f64>; 4],
+    info_matrices: &[Mat2<f64>; 4],
     tag_size: f64,
     candidates: &[PoseMatrix; 2],
 ) -> BranchDiagnostics {
@@ -1518,27 +1452,19 @@ fn disabled_branch_diagnostics(
 /// **Output convention**: both returned poses are in the *camera-from-tag* frame
 /// (tag plane at z=0, centred at origin, +x right / +y down for typical AprilTag /
 /// ArUco corner orderings `[TL, TR, BR, BL]`).
-pub(crate) fn solve_ippe_square(h: &Matrix3<f64>) -> Option<[PoseMatrix; 2]> {
-    // A non-finite homography has no pose. Without this, NaN propagates through every
-    // comparison below as `false` and comes back as `Some` NaN-filled poses.
-    if !h.iter().all(|v| v.is_finite()) {
+pub(crate) fn solve_ippe_square(h: &Mat3<f64>) -> Option<[PoseMatrix; 2]> {
+    if !mat_all_finite(h) {
         return None;
     }
 
-    // Analytical SVD of the 3x2 Jacobian J = [h1, h2] via the 2x2 Gram matrix
-    // B = J^T J = [[a, c], [c, b]].
-    let h1 = h.column(0);
-    let h2 = h.column(1);
+    let h1 = h.col(0);
+    let h2 = h.col(1);
 
-    let a = h1.dot(&h1);
-    let b = h2.dot(&h2);
-    let c = h1.dot(&h2);
+    let a = h1.dot(h1);
+    let b = h2.dot(h2);
+    let c = h1.dot(h2);
 
     let trace = a + b;
-    // (a−b)² + 4c² is algebraically equal to the eigen-discriminant tr² − 4·det
-    // but manifestly non-negative and cancellation-free; the naive form loses
-    // precision near-frontal (a≈b, c≈0 ⇒ tr²≈4·det), exactly where the seed
-    // rotation direction v = [s1²−b, c] is most sensitive to it.
     let delta = ((a - b).powi(2) + 4.0 * c * c).sqrt();
 
     let s1_sq = (trace + delta) * 0.5;
@@ -1546,101 +1472,80 @@ pub(crate) fn solve_ippe_square(h: &Matrix3<f64>) -> Option<[PoseMatrix; 2]> {
     let s1 = s1_sq.sqrt();
     let s2 = s2_sq.sqrt();
 
-    // Frontal view: J's columns are orthogonal and equal length (s1≈s2), so the
-    // general two-solution SVD path below is degenerate; fall straight to
-    // Gram-Schmidt on [h1, h2, h1×h2] and return one pose (both slots).
     if (s1 - s2).abs() < 1e-4 * s1 {
-        let mut r1 = h1.clone_owned();
-        let r1_norm = r1.norm();
-        // Guard the normalization: a degenerate homography with ‖h1‖→0 would make
-        // `1/‖r1‖` non-finite. Bail (caller falls back / rejects) rather than emit
-        // a NaN pose. Latent on validated input (square_to_quad rejects non-finite
-        // reprojection upstream); this is defense-in-depth.
+        let r1_norm = h1.norm();
         if r1_norm < 1e-12 {
             return None;
         }
-        let scale = 1.0 / r1_norm;
-        r1 *= scale;
+        let r1 = h1.scale(1.0 / r1_norm);
+        let r2_raw = h2 - r1.scale(h2.dot(r1));
+        let r2_norm = r2_raw.norm();
+        if r2_norm <= 1e-12 || !r2_norm.is_finite() {
+            return None;
+        }
+        let r2 = r2_raw.scale(1.0 / r2_norm);
+        let r3 = r1.cross(r2);
+        let rot = Matrix::from_cols([r1, r2, r3]);
 
-        // If h2 ∥ r1 the residual collapses to ~0; try_normalize bails instead
-        // of dividing by ‖r2‖→0.
-        let r2 = (h2 - r1 * (h2.dot(&r1))).try_normalize(1e-12)?;
-
-        let r3 = r1.cross(&r2);
-        let rot = Matrix3::from_columns(&[r1, r2, r3]);
-
-        // gamma·R = J ⇒ gamma ≈ ‖h1‖; average the two singular values for
-        // robustness instead of using ‖h1‖ alone.
         let gamma = (s1 + s2) * 0.5;
         if gamma < 1e-8 {
             return None;
         }
-        let tz = 1.0 / gamma;
-        let t = h.column(2) * tz;
-
+        let t = h.col(2).scale(1.0 / gamma);
         let pose = PoseMatrix { r: rot, t };
         return Some([pose, pose]);
     }
 
-    // Recover R = U·V^T (extended to 3x3) via the analytical 2x2 eigendecomposition
-    // of B above: V's columns are B's eigenvectors, U_i = J·v_i / s_i.
     let v1 = if c.abs() > 1e-8 {
-        let v = nalgebra::Vector2::new(s1_sq - b, c);
-        v.normalize()
+        normalize2(vec2(s1_sq - b, c))
     } else if a >= b {
-        nalgebra::Vector2::new(1.0, 0.0)
+        vec2(1.0, 0.0)
     } else {
-        nalgebra::Vector2::new(0.0, 1.0)
+        vec2(0.0, 1.0)
     };
+    let v2 = vec2(-v1.0[1], v1.0[0]);
 
-    let v2 = nalgebra::Vector2::new(-v1.y, v1.x);
-
-    let j_v1 = h1 * v1.x + h2 * v1.y;
-    let j_v2 = h1 * v2.x + h2 * v2.y;
+    let j_v1 = h1.scale(v1.0[0]) + h2.scale(v1.0[1]);
+    let j_v2 = h1.scale(v2.0[0]) + h2.scale(v2.0[1]);
 
     if s1 < 1e-8 {
         return None;
     }
-    let u1 = j_v1 / s1;
-    let u2 = j_v2 / s2.max(1e-8);
+    let u1 = j_v1.scale(1.0 / s1);
+    let u2 = j_v2.scale(1.0 / s2.max(1e-8));
 
-    let r1_a = u1 * v1.x + u2 * v2.x;
-    let r2_a = u1 * v1.y + u2 * v2.y;
-    let r3_a = r1_a.cross(&r2_a);
-    let rot_a = Matrix3::from_columns(&[r1_a, r2_a, r3_a]);
+    let r1_a = u1.scale(v1.0[0]) + u2.scale(v2.0[0]);
+    let r2_a = u1.scale(v1.0[1]) + u2.scale(v2.0[1]);
+    let r3_a = r1_a.cross(r2_a);
+    let rot_a = Matrix::from_cols([r1_a, r2_a, r3_a]);
 
     let gamma = (s1 + s2) * 0.5;
-    let tz = 1.0 / gamma;
-    let t_a = h.column(2) * tz;
+    let t_a = h.col(2).scale(1.0 / gamma);
     let pose_a = PoseMatrix { r: rot_a, t: t_a };
 
-    // Second (Necker-reversed) solution: reflect the plane normal across the
-    // line of sight and rebuild rotation B via Gram-Schmidt from (h1, n_b).
-    let n_a = rot_a.column(2);
-    let n_b_raw = Vector3::new(-n_a.x, -n_a.y, n_a.z);
-    let n_b = if n_b_raw.norm_squared() > 1e-8 {
-        n_b_raw.normalize()
+    let n_a = rot_a.col(2);
+    let n_b_raw = vec3(-n_a.0[0], -n_a.0[1], n_a.0[2]);
+    let n_b = if n_b_raw.norm_sq() > 1e-8 {
+        normalize3(n_b_raw)
     } else {
-        // Unreachable for a unit vector n_a; kept as a defensive fallback.
-        Vector3::z_axis().into_inner()
+        vec3(0.0, 0.0, 1.0)
     };
 
-    let h1_norm = h1.normalize();
-    let x_b_raw = h1_norm - n_b * h1_norm.dot(&n_b);
-    let x_b = if x_b_raw.norm_squared() > 1e-8 {
-        x_b_raw.normalize()
+    let h1_norm = normalize3(h1);
+    let x_b_raw = h1_norm - n_b.scale(h1_norm.dot(n_b));
+    let x_b = if x_b_raw.norm_sq() > 1e-8 {
+        normalize3(x_b_raw)
     } else {
-        // Fallback: if h1 is parallel to n_b (degenerate), pick any orthogonal
-        let tangent = if n_b.x.abs() > 0.9 {
-            Vector3::y_axis().into_inner()
+        let tangent = if n_b.0[0].abs() > 0.9 {
+            vec3(0.0, 1.0, 0.0)
         } else {
-            Vector3::x_axis().into_inner()
+            vec3(1.0, 0.0, 0.0)
         };
-        tangent.cross(&n_b).normalize()
+        normalize3(tangent.cross(n_b))
     };
 
-    let y_b = n_b.cross(&x_b);
-    let rot_b = Matrix3::from_columns(&[x_b, y_b, n_b]);
+    let y_b = n_b.cross(x_b);
+    let rot_b = Matrix::from_cols([x_b, y_b, n_b]);
     let pose_b = PoseMatrix { r: rot_b, t: t_a };
 
     Some([pose_a, pose_b])
@@ -1648,13 +1553,13 @@ pub(crate) fn solve_ippe_square(h: &Matrix3<f64>) -> Option<[PoseMatrix; 2]> {
 
 /// Returns the 4 tag corners in object space with origin at the geometric center of the tag.
 /// Corner order: TL, TR, BR, BL (clockwise). All Z=0 (tag lies on the object plane).
-pub(crate) fn centered_tag_corners(tag_size: f64) -> [Vector3<f64>; 4] {
+pub(crate) fn centered_tag_corners(tag_size: f64) -> [Vec3<f64>; 4] {
     let h = tag_size * 0.5;
     [
-        Vector3::new(-h, -h, 0.0),
-        Vector3::new(h, -h, 0.0),
-        Vector3::new(h, h, 0.0),
-        Vector3::new(-h, h, 0.0),
+        vec3(-h, -h, 0.0),
+        vec3(h, -h, 0.0),
+        vec3(h, h, 0.0),
+        vec3(-h, h, 0.0),
     ]
 }
 
@@ -1662,10 +1567,10 @@ pub(crate) fn centered_tag_corners(tag_size: f64) -> [Vector3<f64>; 4] {
 ///
 /// Returns `[u, v]` in pixel coordinates.
 #[inline]
-fn project_with_distortion(p_cam: &Vector3<f64>, intrinsics: &CameraIntrinsics) -> [f64; 2] {
-    let z = p_cam.z.max(1e-4);
-    let xn = p_cam.x / z;
-    let yn = p_cam.y / z;
+fn project_with_distortion(p_cam: &Vec3<f64>, intrinsics: &CameraIntrinsics) -> [f64; 2] {
+    let z = p_cam.0[2].max(1e-4);
+    let xn = p_cam.0[0] / z;
+    let yn = p_cam.0[1] / z;
     intrinsics.distort_normalized(xn, yn)
 }
 
@@ -1680,10 +1585,10 @@ fn project_with_distortion(p_cam: &Vector3<f64>, intrinsics: &CameraIntrinsics) 
 fn corner_normal_equations(
     intrinsics: &CameraIntrinsics,
     corners: &[[f64; 2]; 4],
-    obj_pts: &[Vector3<f64>; 4],
+    obj_pts: &[Vec3<f64>; 4],
     pose: &Pose,
     huber_delta: f64,
-) -> (Matrix6<f64>, Vector6<f64>, f64) {
+) -> (Mat6, Vec6, f64) {
     let m = pose.matrix();
     let mut ne = BodyFrameNormalEquations::new(&m.r);
     let mut cost = 0.0;
@@ -1696,10 +1601,10 @@ fn corner_normal_equations(
         // the resulting large residual rather than discard a corner and lose rank.
         // The board/weighted solvers see many points, so dropping a few invalid
         // projections there is both safe and cheaper.
-        let z = p_cam.z.max(1e-4);
+        let z = p_cam.0[2].max(1e-4);
         let z_inv = 1.0 / z;
-        let xn = p_cam.x / z;
-        let yn = p_cam.y / z;
+        let xn = p_cam.0[0] / z;
+        let yn = p_cam.0[1] / z;
 
         // Distortion-aware projection + gradient (identity pass-through for
         // DistortionCoeffs::None); the body-frame Jacobian + accumulation live in
@@ -1724,14 +1629,7 @@ fn corner_normal_equations(
             cost += huber_delta * (r_norm - 0.5 * huber_delta);
         }
 
-        ne.add(
-            &pb,
-            &du_dp,
-            &dv_dp,
-            res_u,
-            res_v,
-            &Matrix2::new(w, 0.0, 0.0, w),
-        );
+        ne.add(&pb, &du_dp, &dv_dp, res_u, res_v, &mat2(w, 0.0, 0.0, w));
     }
     let (jtj, jtr) = ne.finish();
     (jtj, jtr, cost)
@@ -1787,7 +1685,7 @@ fn refine_pose_lm(
 fn huber_cost(
     intrinsics: &CameraIntrinsics,
     corners: &[[f64; 2]; 4],
-    obj_pts: &[Vector3<f64>; 4],
+    obj_pts: &[Vec3<f64>; 4],
     pose: &Pose,
     delta: f64,
 ) -> f64 {
@@ -1814,7 +1712,7 @@ fn huber_cost(
 pub(crate) fn reprojection_error(
     intrinsics: &CameraIntrinsics,
     corners: &[[f64; 2]; 4],
-    obj_pts: &[Vector3<f64>; 4],
+    obj_pts: &[Vec3<f64>; 4],
     pose: &PoseMatrix,
 ) -> f64 {
     let mut err_sq = 0.0;
@@ -1830,11 +1728,11 @@ pub(crate) fn reprojection_error(
 /// matrix `Σ⁻¹`. Lifted from the inner LM accumulator so the consistency
 /// gate stays numerically identical to what the solver weights against.
 #[inline]
-pub(crate) fn mahalanobis_d2(residual: [f64; 2], info: &Matrix2<f64>) -> f64 {
+pub(crate) fn mahalanobis_d2(residual: [f64; 2], info: &Mat2<f64>) -> f64 {
     let r_u = residual[0];
     let r_v = residual[1];
-    r_u * (info[(0, 0)] * r_u + info[(0, 1)] * r_v)
-        + r_v * (info[(1, 0)] * r_u + info[(1, 1)] * r_v)
+    r_u * (info.get(0, 0) * r_u + info.get(0, 1) * r_v)
+        + r_v * (info.get(1, 0) * r_u + info.get(1, 1) * r_v)
 }
 
 /// Mahalanobis–Huber robust kernel: from a 2-D residual and its information matrix,
@@ -1844,7 +1742,7 @@ pub(crate) fn mahalanobis_d2(residual: [f64; 2], info: &Matrix2<f64>) -> f64 {
 /// the weighted corner LM and the board LM, so their outlier handling cannot drift.
 #[inline]
 #[must_use]
-pub(crate) fn mahalanobis_huber(residual: [f64; 2], info: &Matrix2<f64>, k: f64) -> (f64, f64) {
+pub(crate) fn mahalanobis_huber(residual: [f64; 2], info: &Mat2<f64>, k: f64) -> (f64, f64) {
     let d2 = mahalanobis_d2(residual, info);
     let d = d2.sqrt();
     if d <= k {
@@ -1864,8 +1762,8 @@ pub(crate) fn mahalanobis_huber(residual: [f64; 2], info: &Matrix2<f64>, k: f64)
 pub(crate) fn per_corner_d2(
     intrinsics: &CameraIntrinsics,
     corners: &[[f64; 2]; 4],
-    obj_pts: &[Vector3<f64>; 4],
-    info_matrices: &[Matrix2<f64>; 4],
+    obj_pts: &[Vec3<f64>; 4],
+    info_matrices: &[Mat2<f64>; 4],
     pose: &PoseMatrix,
 ) -> ([f64; 4], f64) {
     let mut per_corner = [0.0_f64; 4];
@@ -1993,7 +1891,7 @@ impl BranchDiagnostics {
 fn select_ippe_branch(
     intrinsics: &CameraIntrinsics,
     observed_corners: &[[f64; 2]; 4],
-    info_matrices: &[Matrix2<f64>; 4],
+    info_matrices: &[Mat2<f64>; 4],
     tag_size: f64,
     candidates: &[PoseMatrix; 2],
     thresholds: ConsistencyThresholds,
@@ -2075,7 +1973,7 @@ pub(crate) struct ConsistencyVerdict {
 fn pose_consistency_check(
     intrinsics: &CameraIntrinsics,
     observed_corners: &[[f64; 2]; 4],
-    info_matrices: &[Matrix2<f64>; 4],
+    info_matrices: &[Mat2<f64>; 4],
     tag_size: f64,
     refined_pose: &Pose,
     branch_d2_ratio: f64,
@@ -2157,7 +2055,7 @@ fn pose_consistency_check(
 pub fn bench_pose_consistency_d2(
     intrinsics: &CameraIntrinsics,
     observed_corners: &[[f64; 2]; 4],
-    info_matrices: &[Matrix2<f64>; 4],
+    info_matrices: &[Mat2<f64>; 4],
     tag_size: f64,
     refined_pose: &Pose,
     fpr: f64,
@@ -2398,7 +2296,46 @@ pub fn refine_poses_soa_with_config(
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::linalg::{
+        chol_inverse, mat3_trace, rotation_from_axis_angle, rotation_from_euler_xyz,
+        rotation_from_scaled_axis,
+    };
     use proptest::prelude::*;
+
+    fn mat_max_abs<const R: usize, const C: usize>(m: &Matrix<f64, R, C>) -> f64 {
+        let mut mx = 0.0_f64;
+        for c in 0..C {
+            for r in 0..R {
+                mx = mx.max(m.get(r, c).abs());
+            }
+        }
+        mx
+    }
+
+    fn mat_frobenius<const R: usize, const C: usize>(m: &Matrix<f64, R, C>) -> f64 {
+        let mut sum = 0.0_f64;
+        for c in 0..C {
+            for r in 0..R {
+                let v = m.get(r, c);
+                sum += v * v;
+            }
+        }
+        sum.sqrt()
+    }
+
+    fn vec_amax<const N: usize>(v: &Vector<f64, N>) -> f64 {
+        v.0.iter().map(|x| x.abs()).fold(0.0_f64, f64::max)
+    }
+
+    fn cross_matrix(v: Vec3<f64>) -> Mat3<f64> {
+        mat3(
+            0.0, -v.0[2], v.0[1], v.0[2], 0.0, -v.0[0], -v.0[1], v.0[0], 0.0,
+        )
+    }
+
+    fn quat_norm(q: &Quat<f64>) -> f64 {
+        (q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z).sqrt()
+    }
 
     // ── Nielsen-LM constant tuning diagnostic ────────────────────────────────
     // Sweeps the tunable `NielsenConfig` constants on a realistic noisy corner-LM
@@ -2466,12 +2403,10 @@ mod tests {
             let mut total_it = 0u64;
             let mut rng = XRng(0xA5A5_1234_9876_F00D);
             for &(depth, bearing_deg, tilt_deg) in &geoms {
-                let rot = Rotation3::new(Vector3::new(tilt_deg.to_radians(), 0.0, 0.0))
-                    .matrix()
-                    .into_owned();
+                let rot = rotation_from_scaled_axis(vec3(tilt_deg.to_radians(), 0.0, 0.0));
                 let gt = Pose::new(
                     rot,
-                    Vector3::new(depth * bearing_deg.to_radians().tan(), 0.0, depth),
+                    vec3(depth * bearing_deg.to_radians().tan(), 0.0, depth),
                 );
                 let clean: [[f64; 2]; 4] = core::array::from_fn(|i| gt.project(&obj[i], &intr));
                 for _ in 0..400 {
@@ -2480,21 +2415,16 @@ mod tests {
                         c[0] += noise * rng.normal();
                         c[1] += noise * rng.normal();
                     }
-                    let axis = Vector3::new(rng.normal(), rng.normal(), rng.normal());
+                    let axis = vec3(rng.normal(), rng.normal(), rng.normal());
                     let axis = if axis.norm() > 1e-9 {
-                        axis.normalize()
+                        normalize3(axis)
                     } else {
-                        Vector3::z()
+                        vec3(0.0, 0.0, 1.0)
                     };
                     let seed = Pose::new(
-                        Rotation3::from_axis_angle(
-                            &nalgebra::Unit::new_normalize(axis),
-                            3f64.to_radians(),
-                        )
-                        .matrix()
-                            * gt.rotation_matrix(),
+                        rotation_from_axis_angle(axis, 3f64.to_radians()) * gt.rotation_matrix(),
                         gt.translation()
-                            + Vector3::new(
+                            + vec3(
                                 0.01 * rng.normal(),
                                 0.01 * rng.normal(),
                                 0.01 * rng.normal(),
@@ -2549,7 +2479,7 @@ mod tests {
         normal_equations: NE,
     ) -> (Pose, u32)
     where
-        NE: Fn(&Pose) -> (Matrix6<f64>, Vector6<f64>, f64),
+        NE: Fn(&Pose) -> (Mat6, Vec6, f64),
     {
         let mut pose = initial_pose;
         let mut lambda = cfg.lambda0;
@@ -2559,15 +2489,18 @@ mod tests {
         let mut trials: u32 = 0;
 
         for _ in 0..cfg.max_iters {
-            if jtr.amax() < cfg.grad_tol {
+            if vec_amax(&jtr) < cfg.grad_tol {
                 break; // grad gate
             }
-            let d = Vector6::from_fn(|k, _| jtj[(k, k)].max(cfg.damping_floor));
+            let d: Vec6 = Vector(core::array::from_fn(|k| {
+                jtj.get(k, k).max(cfg.damping_floor)
+            }));
             let mut damped = jtj;
             for k in 0..6 {
-                damped[(k, k)] += lambda * d[k];
+                let v = damped.get(k, k) + lambda * d.0[k];
+                damped.set(k, k, v);
             }
-            let Some(chol) = damped.cholesky() else {
+            let Some(delta) = chol_solve_checked(&damped, jtr) else {
                 chol_failures += 1;
                 if chol_failures >= cfg.max_chol_failures {
                     break; // chol fail
@@ -2577,12 +2510,14 @@ mod tests {
                 continue;
             };
             chol_failures = 0;
-            let delta = chol.solve(&jtr);
             let new_pose = pose.retract(&delta);
             let (new_jtj, new_jtr, new_cost) = normal_equations(&new_pose);
             trials += 1;
 
-            let predicted = 0.5 * delta.dot(&(lambda * d.component_mul(&delta) + jtr));
+            let rhs = Vector(core::array::from_fn(|k| {
+                lambda * d.0[k] * delta.0[k] + jtr.0[k]
+            }));
+            let predicted = 0.5 * delta.dot(rhs);
             let actual = cost - new_cost;
             let rho = if predicted > 1e-12 {
                 actual / predicted
@@ -2639,8 +2574,8 @@ mod tests {
         }
     }
 
-    fn rot_err_deg(a: &Matrix3<f64>, gt: &Matrix3<f64>) -> f64 {
-        (((a.transpose() * gt).trace() - 1.0) * 0.5)
+    fn rot_err_deg(a: &Mat3<f64>, gt: &Mat3<f64>) -> f64 {
+        ((mat3_trace(&(a.transpose() * *gt)) - 1.0) * 0.5)
             .clamp(-1.0, 1.0)
             .acos()
             .to_degrees()
@@ -2670,9 +2605,7 @@ mod tests {
         let tref = 0.10_f64;
         let depth = 0.8_f64;
         let tilt = 45.0_f64.to_radians();
-        let rot = Rotation3::new(Vector3::new(tilt, 0.0, 0.0))
-            .matrix()
-            .into_owned();
+        let rot = rotation_from_scaled_axis(vec3(tilt, 0.0, 0.0));
         let noise = 0.2_f64;
 
         // scale factor k multiplies BOTH object points and translation → identical
@@ -2701,7 +2634,7 @@ mod tests {
             for &k in &scales {
                 let tag = tref * k;
                 let obj = centered_tag_corners(tag);
-                let gt = Pose::new(rot, Vector3::new(0.0, 0.0, depth * k));
+                let gt = Pose::new(rot, vec3(0.0, 0.0, depth * k));
                 let clean: [[f64; 2]; 4] = core::array::from_fn(|i| gt.project(&obj[i], &intr));
                 // Fresh identical RNG per cell → identical pixel noise & rotation
                 // seed across scales; translation seed perturb scales with k.
@@ -2714,25 +2647,21 @@ mod tests {
                         c[0] += noise * rng.normal();
                         c[1] += noise * rng.normal();
                     }
-                    let axis = Vector3::new(rng.normal(), rng.normal(), rng.normal());
+                    let axis = vec3(rng.normal(), rng.normal(), rng.normal());
                     let axis = if axis.norm() > 1e-9 {
-                        axis.normalize()
+                        normalize3(axis)
                     } else {
-                        Vector3::z()
+                        vec3(0.0, 0.0, 1.0)
                     };
                     let seed = Pose::new(
-                        Rotation3::from_axis_angle(
-                            &nalgebra::Unit::new_normalize(axis),
-                            3f64.to_radians(),
-                        )
-                        .matrix()
-                            * gt.rotation_matrix(),
+                        rotation_from_axis_angle(axis, 3f64.to_radians()) * gt.rotation_matrix(),
                         gt.translation()
-                            + k * Vector3::new(
+                            + vec3(
                                 0.02 * rng.normal(),
                                 0.02 * rng.normal(),
                                 0.02 * rng.normal(),
-                            ),
+                            )
+                            .scale(k),
                     );
                     let (refined, it) = nielsen_lm_gated(seed, &NielsenConfig::POSE, gate, |p| {
                         corner_normal_equations(&intr, &corners, &obj, p, 1.5)
@@ -2795,19 +2724,19 @@ mod tests {
     fn multipoint_normal_equations(
         intrinsics: &CameraIntrinsics,
         obs: &[[f64; 2]],
-        obj: &[Vector3<f64>],
+        obj: &[Vec3<f64>],
         pose: &Pose,
         huber_delta: f64,
-    ) -> (Matrix6<f64>, Vector6<f64>, f64) {
+    ) -> (Mat6, Vec6, f64) {
         let m = pose.matrix();
         let mut ne = BodyFrameNormalEquations::new(&m.r);
         let mut cost = 0.0;
         for (ob, pb) in obs.iter().zip(obj.iter()) {
             let p_cam = m.apply(pb);
-            let z = p_cam.z.max(1e-4);
+            let z = p_cam.0[2].max(1e-4);
             let z_inv = 1.0 / z;
             let ([u_est, v_est], du_dp, dv_dp) =
-                projection_and_gradient(intrinsics, p_cam.x / z, p_cam.y / z, z_inv);
+                projection_and_gradient(intrinsics, p_cam.0[0] / z, p_cam.0[1] / z, z_inv);
             let res_u = ob[0] - u_est;
             let res_v = ob[1] - v_est;
             let r_norm = (res_u * res_u + res_v * res_v).sqrt();
@@ -2821,14 +2750,7 @@ mod tests {
             } else {
                 cost += huber_delta * (r_norm - 0.5 * huber_delta);
             }
-            ne.add(
-                pb,
-                &du_dp,
-                &dv_dp,
-                res_u,
-                res_v,
-                &Matrix2::new(w, 0.0, 0.0, w),
-            );
+            ne.add(pb, &du_dp, &dv_dp, res_u, res_v, &mat2(w, 0.0, 0.0, w));
         }
         let (jtj, jtr) = ne.finish();
         (jtj, jtr, cost)
@@ -2850,13 +2772,11 @@ mod tests {
             for gx in 0..6 {
                 let x = (f64::from(gx) - 2.5) * 0.06;
                 let y = (f64::from(gy) - 2.5) * 0.06;
-                obj.push(Vector3::new(x, y, 0.0));
+                obj.push(vec3(x, y, 0.0));
             }
         }
-        let rot = Rotation3::new(Vector3::new(50.0_f64.to_radians(), 0.0, 0.0))
-            .matrix()
-            .into_owned();
-        let gt = Pose::new(rot, Vector3::new(0.05, 0.0, 0.7));
+        let rot = rotation_from_scaled_axis(vec3(50.0_f64.to_radians(), 0.0, 0.0));
+        let gt = Pose::new(rot, vec3(0.05, 0.0, 0.7));
         let clean: Vec<[f64; 2]> = obj.iter().map(|p| gt.project(p, &intr)).collect();
         let noise = 0.3_f64;
 
@@ -2885,18 +2805,16 @@ mod tests {
             let o1 = (rng.unif() * 36.0) as usize;
             obs[o0][0] += 40.0;
             obs[o1][1] -= 40.0;
-            let axis = Vector3::new(rng.normal(), rng.normal(), rng.normal());
+            let axis = vec3(rng.normal(), rng.normal(), rng.normal());
             let axis = if axis.norm() > 1e-9 {
-                axis.normalize()
+                normalize3(axis)
             } else {
-                Vector3::z()
+                vec3(0.0, 0.0, 1.0)
             };
             let seed = Pose::new(
-                Rotation3::from_axis_angle(&nalgebra::Unit::new_normalize(axis), 4f64.to_radians())
-                    .matrix()
-                    * gt.rotation_matrix(),
+                rotation_from_axis_angle(axis, 4f64.to_radians()) * gt.rotation_matrix(),
                 gt.translation()
-                    + Vector3::new(
+                    + vec3(
                         0.02 * rng.normal(),
                         0.02 * rng.normal(),
                         0.03 * rng.normal(),
@@ -2979,10 +2897,8 @@ mod tests {
     #[test]
     fn corner_normal_equations_gradient_is_descent() {
         let intrinsics = CameraIntrinsics::new(600.0, 600.0, 320.0, 240.0);
-        let rot = Rotation3::new(Vector3::new(0.2, -0.15, 0.1))
-            .matrix()
-            .into_owned();
-        let pose = Pose::new(rot, Vector3::new(0.15, 0.12, 0.5));
+        let rot = rotation_from_scaled_axis(vec3(0.2, -0.15, 0.1));
+        let pose = Pose::new(rot, vec3(0.15, 0.12, 0.5));
         let obj_pts = centered_tag_corners(0.04);
         // Non-zero residuals so the gradient exposes a sign error.
         let mut corners: [[f64; 2]; 4] =
@@ -3004,18 +2920,18 @@ mod tests {
         );
         let eps = 1e-6;
         for dof in 0..6 {
-            let mut dp = Vector6::zeros();
-            dp[dof] = eps;
+            let mut dp = zeros_vec();
+            dp.0[dof] = eps;
             let cf = huber_cost(&intrinsics, &corners, &obj_pts, &pose.retract(&dp), huber);
-            dp[dof] = -eps;
+            dp.0[dof] = -eps;
             let cb = huber_cost(&intrinsics, &corners, &obj_pts, &pose.retract(&dp), huber);
             let num_grad = (cf - cb) / (2.0 * eps);
-            let scale = jtr[dof].abs().max(num_grad.abs()).max(1.0);
-            let rel = (jtr[dof] + num_grad).abs() / scale;
+            let scale = jtr.0[dof].abs().max(num_grad.abs()).max(1.0);
+            let rel = (jtr.0[dof] + num_grad).abs() / scale;
             assert!(
                 rel < 1e-3,
                 "DOF {dof}: jtr={:.4} -grad={:.4} rel={rel:.3}",
-                jtr[dof],
+                jtr.0[dof],
                 -num_grad
             );
         }
@@ -3028,22 +2944,20 @@ mod tests {
     #[test]
     fn refine_pose_lm_recovers_rotation() {
         let intrinsics = CameraIntrinsics::new(700.0, 700.0, 320.0, 240.0);
-        let true_rot = Rotation3::new(Vector3::new(0.25, -0.18, 0.12))
-            .matrix()
-            .into_owned();
-        let true_pose = Pose::new(true_rot, Vector3::new(0.03, -0.02, 0.6));
+        let true_rot = rotation_from_scaled_axis(vec3(0.25, -0.18, 0.12));
+        let true_pose = Pose::new(true_rot, vec3(0.03, -0.02, 0.6));
         let obj_pts = centered_tag_corners(0.05);
         let corners: [[f64; 2]; 4] =
             core::array::from_fn(|i| true_pose.project(&obj_pts[i], &intrinsics));
 
         // Perturb the init rotation by ~5° and translation slightly.
-        let perturbed_rot = Rotation3::new(Vector3::new(0.06, 0.05, -0.04)).matrix() * true_rot;
-        let init = Pose::new(perturbed_rot, Vector3::new(0.05, 0.0, 0.62));
+        let perturbed_rot = rotation_from_scaled_axis(vec3(0.06, 0.05, -0.04)) * true_rot;
+        let init = Pose::new(perturbed_rot, vec3(0.05, 0.0, 0.62));
 
         let refined = refine_pose_lm(&intrinsics, &corners, 0.05, init, 1.5);
 
-        let ang = |a: &Matrix3<f64>, b: &Matrix3<f64>| {
-            (((a.transpose() * b).trace() - 1.0) * 0.5)
+        let ang = |a: &Mat3<f64>, b: &Mat3<f64>| {
+            ((mat3_trace(&(a.transpose() * *b)) - 1.0) * 0.5)
                 .clamp(-1.0, 1.0)
                 .acos()
         };
@@ -3064,11 +2978,10 @@ mod tests {
     #[test]
     fn refine_pose_lm_stays_finite_on_degenerate_corners() {
         let intrinsics = CameraIntrinsics::new(600.0, 600.0, 320.0, 240.0);
-        let init = Pose::new(Matrix3::identity(), Vector3::new(0.0, 0.0, 0.5));
+        let init = Pose::new(Mat3::identity(), vec3(0.0, 0.0, 0.5));
 
         let finite = |p: &Pose| {
-            p.translation().iter().all(|v| v.is_finite())
-                && p.rotation_matrix().iter().all(|v| v.is_finite())
+            crate::linalg::vec_all_finite(&p.translation()) && mat_all_finite(&p.rotation_matrix())
         };
 
         // Case 1: all four corners coincident (zero-area quad, fully rank-deficient).
@@ -3100,11 +3013,9 @@ mod tests {
     // left update `exp(Ad_T·δ)·T` for a small twist (agreement to O(δ²)).
     #[test]
     fn adjoint_relates_body_and_camera_tangents() {
-        let r = Rotation3::new(Vector3::new(0.3, -0.2, 0.15))
-            .matrix()
-            .into_owned();
-        let pose = Pose::new(r, Vector3::new(0.12, -0.05, 0.7));
-        let delta_body = Vector6::new(2e-4, -1.5e-4, 3e-4, 1e-4, -2e-4, 1.5e-4);
+        let r = rotation_from_scaled_axis(vec3(0.3, -0.2, 0.15));
+        let pose = Pose::new(r, vec3(0.12, -0.05, 0.7));
+        let delta_body = Vector([2e-4, -1.5e-4, 3e-4, 1e-4, -2e-4, 1.5e-4]);
 
         // Right: T·exp(δ_body).
         let right = pose.retract(&delta_body);
@@ -3112,25 +3023,15 @@ mod tests {
         // Left: exp(Ad_T·δ_body)·T, built explicitly (rotation on the left, its
         // translation part added, matching the SE(3) left perturbation to O(δ²)).
         let delta_cam = pose.adjoint() * delta_body;
-        let rot_l = Rotation3::new(Vector3::new(delta_cam[0], delta_cam[1], delta_cam[2]))
-            .matrix()
-            .into_owned();
-        let t_l = Vector3::new(delta_cam[3], delta_cam[4], delta_cam[5]);
+        let rot_l = rotation_from_scaled_axis(vec3(delta_cam.0[0], delta_cam.0[1], delta_cam.0[2]));
+        let t_l = vec3(delta_cam.0[3], delta_cam.0[4], delta_cam.0[5]);
         let left = Pose::new(
             rot_l * pose.rotation_matrix(),
             rot_l * pose.translation() + t_l,
         );
 
-        assert!(
-            (right.rotation_matrix() - left.rotation_matrix())
-                .abs()
-                .max()
-                < 1e-7,
-            "rotation mismatch: {}",
-            (right.rotation_matrix() - left.rotation_matrix())
-                .abs()
-                .max()
-        );
+        let r_diff = mat_max_abs(&(right.rotation_matrix() - left.rotation_matrix()));
+        assert!(r_diff < 1e-7, "rotation mismatch: {r_diff}");
         assert!(
             (right.translation() - left.translation()).norm() < 1e-7,
             "translation mismatch: {}",
@@ -3141,29 +3042,27 @@ mod tests {
     // `add_along` is `add` with the rank-1 weight `W = w·n nᵀ`, up to rounding.
     #[test]
     fn add_along_is_add_with_the_rank_one_weight() {
-        let r = Rotation3::new(Vector3::new(0.2, 0.5, -0.3))
-            .matrix()
-            .into_owned();
+        let r = rotation_from_scaled_axis(vec3(0.2, 0.5, -0.3));
         let (mut full, mut along) = (
             BodyFrameNormalEquations::new(&r),
             BodyFrameNormalEquations::new(&r),
         );
         for k in 0..32 {
             let s = f64::from(k);
-            let pb = Vector3::new((0.7 * s).sin(), (1.3 * s).cos(), 0.0) * 0.05;
-            let du = Vector3::new(900.0 + s, 0.3 * s, -250.0 + 2.0 * s);
-            let dv = Vector3::new(-0.2 * s, 880.0 - s, 310.0 - s);
+            let pb = vec3((0.7 * s).sin(), (1.3 * s).cos(), 0.0).scale(0.05);
+            let du = vec3(900.0 + s, 0.3 * s, -250.0 + 2.0 * s);
+            let dv = vec3(-0.2 * s, 880.0 - s, 310.0 - s);
             let (sin, cos) = (0.37 * s).sin_cos();
             let n = [cos, sin];
             let (res_u, res_v) = ((0.9 * s).sin(), (0.4 * s).cos());
             let w = 0.25 + 0.02 * s;
             let res = n[0] * res_u + n[1] * res_v;
-            let wm = Matrix2::new(n[0] * n[0], n[0] * n[1], n[0] * n[1], n[1] * n[1]) * w;
+            let wm = mat2(n[0] * n[0], n[0] * n[1], n[0] * n[1], n[1] * n[1]).scale(w);
             full.add(&pb, &du, &dv, res_u, res_v, &wm);
             along.add_along(&pb, &du, &dv, n, res, w);
         }
         let ((jtj_a, jtr_a), (jtj_b, jtr_b)) = (full.finish(), along.finish());
-        assert!((jtj_a - jtj_b).norm() <= 1e-13 * jtj_a.norm());
+        assert!(mat_frobenius(&(jtj_a - jtj_b)) <= 1e-13 * mat_frobenius(&jtj_a));
         assert!((jtr_a - jtr_b).norm() <= 1e-13 * jtr_a.norm());
     }
 
@@ -3173,34 +3072,40 @@ mod tests {
     // `helicoid` release fails here, where the round trip below cannot see it.
     #[test]
     fn adjoint_is_the_rotation_first_closed_form() {
-        let r = Rotation3::new(Vector3::new(0.3, -0.2, 0.15))
-            .matrix()
-            .into_owned();
-        let t = Vector3::new(0.12, -0.05, 0.7);
+        let r = rotation_from_scaled_axis(vec3(0.3, -0.2, 0.15));
+        let t = vec3(0.12, -0.05, 0.7);
         let pose = Pose::new(r, t);
         let (r, t) = (pose.rotation_matrix(), pose.translation());
 
-        let mut want = Matrix6::zeros();
-        want.fixed_view_mut::<3, 3>(0, 0).copy_from(&r);
-        want.fixed_view_mut::<3, 3>(3, 0)
-            .copy_from(&(t.cross_matrix() * r));
-        want.fixed_view_mut::<3, 3>(3, 3).copy_from(&r);
+        let mut want: Mat6 = zeros_mat();
+        let tx_r = cross_matrix(t) * r;
+        for row in 0..3 {
+            for col in 0..3 {
+                want.set(row, col, r.get(row, col));
+                want.set(row + 3, col, tx_r.get(row, col));
+                want.set(row + 3, col + 3, r.get(row, col));
+            }
+        }
         let ad = pose.adjoint();
-        assert!((ad - want).abs().max() < 1e-15, "{ad}\nvs\n{want}");
+        assert!(mat_max_abs(&(ad - want)) < 1e-15, "{ad:?}\nvs\n{want:?}");
 
-        let a = Matrix6::from_fn(|i, j| ((i * 7 + j * 3) % 11) as f64 - 5.0);
-        let cov = a * a.transpose() + Matrix6::identity();
+        let a: Mat6 = Matrix::from_cols(core::array::from_fn(|j| {
+            Vector(core::array::from_fn(|i| {
+                ((i * 7 + j * 3) % 11) as f64 - 5.0
+            }))
+        }));
+        let cov = a * a.transpose() + Mat6::identity();
         let cov_rows: [[f64; 6]; 6] =
-            core::array::from_fn(|i| core::array::from_fn(|j| cov[(i, j)]));
+            core::array::from_fn(|i| core::array::from_fn(|j| cov.get(i, j)));
         let dense = want * cov * want.transpose();
+        let dense_max = mat_max_abs(&dense);
         let got = pose.covariance_body_to_camera(&cov_rows);
-        for i in 0..6 {
-            for j in 0..6 {
+        for (i, row) in got.iter().enumerate() {
+            for (j, &val) in row.iter().enumerate() {
                 assert!(
-                    (got[i][j] - dense[(i, j)]).abs() < 1e-12 * dense.abs().max(),
-                    "({i},{j}): {} vs {}",
-                    got[i][j],
-                    dense[(i, j)]
+                    (val - dense.get(i, j)).abs() < 1e-12 * dense_max,
+                    "({i},{j}): {val} vs {}",
+                    dense.get(i, j)
                 );
             }
         }
@@ -3212,10 +3117,8 @@ mod tests {
     #[test]
     #[allow(clippy::needless_range_loop)]
     fn covariance_reframe_roundtrips() {
-        let r = Rotation3::new(Vector3::new(-0.25, 0.1, 0.4))
-            .matrix()
-            .into_owned();
-        let pose = Pose::new(r, Vector3::new(-0.08, 0.2, 0.55));
+        let r = rotation_from_scaled_axis(vec3(-0.25, 0.1, 0.4));
+        let pose = Pose::new(r, vec3(-0.08, 0.2, 0.55));
 
         // A representative SPD covariance (body frame).
         let intrinsics = CameraIntrinsics::new(700.0, 700.0, 320.0, 240.0);
@@ -3223,9 +3126,9 @@ mod tests {
         let corners: [[f64; 2]; 4] =
             core::array::from_fn(|i| pose.project(&obj_pts[i], &intrinsics));
         let (jtj, _, _) = corner_normal_equations(&intrinsics, &corners, &obj_pts, &pose, 1e9);
-        let cov_body_m = jtj.try_inverse().expect("SPD Hessian invertible");
+        let cov_body_m = chol_inverse(&jtj).expect("SPD Hessian invertible");
         let cov_body: [[f64; 6]; 6] =
-            core::array::from_fn(|i| core::array::from_fn(|j| cov_body_m[(i, j)]));
+            core::array::from_fn(|i| core::array::from_fn(|j| cov_body_m.get(i, j)));
 
         let cov_cam = pose.covariance_body_to_camera(&cov_body);
         let back = pose.covariance_camera_to_body(&cov_cam);
@@ -3253,10 +3156,8 @@ mod tests {
     // `cos 45°` at index 3 and `sin 45°` at index 6, and reading the row back gives the pose.
     #[test]
     fn pose6d_is_translation_then_scalar_first_quaternion() {
-        let r = Rotation3::new(Vector3::new(0.0, 0.0, core::f64::consts::FRAC_PI_2))
-            .matrix()
-            .into_owned();
-        let pose = Pose::new(r, Vector3::new(0.1, -0.2, 0.9));
+        let r = rotation_from_scaled_axis(vec3(0.0, 0.0, core::f64::consts::FRAC_PI_2));
+        let pose = Pose::new(r, vec3(0.1, -0.2, 0.9));
         let d = pose.to_pose6d();
         let h = core::f32::consts::FRAC_1_SQRT_2;
         let want = [0.1, -0.2, 0.9, h, 0.0, 0.0, h];
@@ -3268,16 +3169,21 @@ mod tests {
             "qw and qz share a sign for +90° about z: {d:?}"
         );
         let back = Pose::try_from_pose6d(&d).expect("a row with tz > 0 holds a pose");
-        assert!((back.rotation_matrix() - r).abs().max() < 1e-6);
+        assert!(mat_max_abs(&(back.rotation_matrix() - r)) < 1e-6);
     }
 
     // `q` and `−q` are one rotation: the row carries the `qw ≥ 0` one whichever the pose
     // stores, so the same rotation always packs to the same row.
     #[test]
     fn pose6d_quaternion_is_in_the_nonnegative_hemisphere() {
-        let t = Vector3::new(0.1, -0.2, 0.9);
-        let q = UnitQuaternion::from_euler_angles(0.4, -1.1, 2.9);
-        let neg = UnitQuaternion::new_unchecked(-q.into_inner());
+        let t = vec3(0.1, -0.2, 0.9);
+        let q = quat_from_so3(rotation_from_euler_xyz(0.4, -1.1, 2.9));
+        let neg = Quat {
+            w: -q.w,
+            x: -q.x,
+            y: -q.y,
+            z: -q.z,
+        };
         let (a, b) = (
             Pose::from_quaternion(&q, t).to_pose6d(),
             Pose::from_quaternion(&neg, t).to_pose6d(),
@@ -3309,11 +3215,11 @@ mod tests {
     #[test]
     fn test_pose_projection() {
         let intrinsics = CameraIntrinsics::new(500.0, 500.0, 320.0, 240.0);
-        let rotation = Matrix3::identity();
-        let translation = Vector3::new(0.0, 0.0, 2.0); // 2 meters away
+        let rotation = Mat3::identity();
+        let translation = vec3(0.0, 0.0, 2.0); // 2 meters away
         let pose = Pose::new(rotation, translation);
 
-        let p_world = Vector3::new(0.1, 0.1, 0.0);
+        let p_world = vec3(0.1, 0.1, 0.0);
         let p_img = pose.project(&p_world, &intrinsics);
 
         // x = (0.1 / 2.0) * 500 + 320 = 0.05 * 500 + 320 = 25 + 320 = 345
@@ -3324,66 +3230,65 @@ mod tests {
 
     #[test]
     fn test_pose_point_transforms_and_inverses() {
-        let r = Rotation3::new(Vector3::new(0.2, -0.3, 0.4))
-            .matrix()
-            .into_owned();
-        let t = Vector3::new(1.2, -0.5, 3.0);
+        let r = rotation_from_scaled_axis(vec3(0.2, -0.3, 0.4));
+        let t = vec3(1.2, -0.5, 3.0);
         let pose = Pose::new(r, t);
 
-        let pt = Vector3::new(0.05, -0.08, 0.02);
+        let pt = vec3(0.05, -0.08, 0.02);
 
         // Forward transform: R * p + t
         let p_cam = pose.transform_point(&pt);
         let expected = r * pt + t;
         assert!(
             (p_cam - expected).norm() < 1e-14,
-            "transform_point mismatch: {p_cam} vs {expected}"
+            "transform_point mismatch: {p_cam:?} vs {expected:?}"
         );
 
         // Inverse transform: Rᵀ * (p_cam - t)
         let p_body = pose.inverse_transform_point(&p_cam);
         assert!(
             (p_body - pt).norm() < 1e-14,
-            "round trip failed: {p_body} vs {pt}"
+            "round trip failed: {p_body:?} vs {pt:?}"
         );
 
         // Stability when ‖t‖ ≫ ‖p‖ (where naive T⁻¹ * p cancels digits)
-        let far_t = Vector3::new(1e6, -2e6, 5e6);
+        let far_t = vec3(1e6, -2e6, 5e6);
         let far_pose = Pose::new(r, far_t);
         let far_cam = far_pose.transform_point(&pt);
         let far_recovered = far_pose.inverse_transform_point(&far_cam);
         assert!(
             (far_recovered - pt).norm() < 1e-8,
-            "large-translation inverse transform stability failed: {far_recovered} vs {pt}"
+            "large-translation inverse transform stability failed: {far_recovered:?} vs {pt:?}"
         );
     }
 
     #[test]
     fn test_nearest_rotation_and_pose_from_nearest() {
         // A slightly noisy/sheared matrix
-        let mut noisy = Rotation3::new(Vector3::new(0.1, 0.2, -0.3))
-            .matrix()
-            .into_owned();
-        noisy[(0, 1)] += 0.05;
-        noisy[(1, 2)] -= 0.03;
-        noisy[(2, 0)] += 0.02;
+        let mut noisy = rotation_from_scaled_axis(vec3(0.1, 0.2, -0.3));
+        noisy.set(0, 1, noisy.get(0, 1) + 0.05);
+        noisy.set(1, 2, noisy.get(1, 2) - 0.03);
+        noisy.set(2, 0, noisy.get(2, 0) + 0.02);
 
         let r_proj = nearest_rotation(&noisy);
 
         // r_proj must be orthogonal: R * Rᵀ = I
-        let diff = r_proj * r_proj.transpose() - Matrix3::identity();
-        assert!(diff.norm() < 1e-12, "R * Rᵀ not identity: {diff}");
+        let diff = r_proj * r_proj.transpose() - Mat3::identity();
         assert!(
-            (r_proj.determinant() - 1.0).abs() < 1e-12,
+            mat_frobenius(&diff) < 1e-12,
+            "R * Rᵀ not identity: {diff:?}"
+        );
+        assert!(
+            (r_proj.inverse_adj().1 - 1.0).abs() < 1e-12,
             "det R not 1: {}",
-            r_proj.determinant()
+            r_proj.inverse_adj().1
         );
 
-        let t = Vector3::new(0.1, 0.2, 0.3);
+        let t = vec3(0.1, 0.2, 0.3);
         let pose = Pose::from_matrix_nearest(&noisy, t);
         let r_pose = pose.rotation_matrix();
         assert!(
-            (r_pose - r_proj).norm() < 1e-12,
+            mat_frobenius(&(r_pose - r_proj)) < 1e-12,
             "pose rotation differs from nearest_rotation"
         );
     }
@@ -3397,14 +3302,14 @@ mod tests {
         // converge — wedging the thread. `quat_from_so3` uses the closed-form
         // analytic extraction instead and must return promptly with a unit-norm
         // quaternion on the same input.
-        let mut r = Matrix3::<f64>::identity();
+        let mut r = Mat3::identity();
         // Perturb off-diagonal entries by 1e-12 — orders of magnitude below the
         // floating-point round-off floor for `R R^T - I` produced by any LM
         // exp-map step, yet representative of "near-orthogonal but not exact".
-        r[(0, 1)] = 1e-12;
-        r[(1, 0)] = -1e-12;
-        r[(0, 2)] = 1e-12;
-        r[(2, 0)] = -1e-12;
+        r.set(0, 1, 1e-12);
+        r.set(1, 0, -1e-12);
+        r.set(0, 2, 1e-12);
+        r.set(2, 0, -1e-12);
 
         let start = std::time::Instant::now();
         let q = quat_from_so3(r);
@@ -3415,17 +3320,17 @@ mod tests {
             "quat_from_so3 took {elapsed:?} — expected sub-millisecond closed-form extraction",
         );
         assert!(
-            (q.norm() - 1.0).abs() < 1e-9,
+            (quat_norm(&q) - 1.0).abs() < 1e-9,
             "quat_from_so3 result is not unit-norm: |q| = {}",
-            q.norm(),
+            quat_norm(&q),
         );
     }
 
     #[test]
     fn test_perfect_pose_estimation() {
         let intrinsics = CameraIntrinsics::new(800.0, 800.0, 400.0, 300.0);
-        let gt_rot = Matrix3::identity(); // Facing straight
-        let gt_t = Vector3::new(0.1, -0.2, 1.5);
+        let gt_rot = Mat3::identity(); // Facing straight
+        let gt_t = vec3(0.1, -0.2, 1.5);
         let gt_pose = Pose::new(gt_rot, gt_t);
 
         let tag_size = 0.16; // 16cm
@@ -3440,13 +3345,13 @@ mod tests {
         let est_pose = est_pose.expect("Pose estimation failed");
 
         // Check translation
-        assert!((est_pose.translation().x - gt_t.x).abs() < 1e-3);
-        assert!((est_pose.translation().y - gt_t.y).abs() < 1e-3);
-        assert!((est_pose.translation().z - gt_t.z).abs() < 1e-3);
+        assert!((est_pose.translation().0[0] - gt_t.0[0]).abs() < 1e-3);
+        assert!((est_pose.translation().0[1] - gt_t.0[1]).abs() < 1e-3);
+        assert!((est_pose.translation().0[2] - gt_t.0[2]).abs() < 1e-3);
 
         // Check rotation (identity)
         let diff_rot = est_pose.rotation_matrix() - gt_rot;
-        assert!(diff_rot.norm() < 1e-3);
+        assert!(mat_frobenius(&diff_rot) < 1e-3);
     }
 
     proptest! {
@@ -3462,10 +3367,10 @@ mod tests {
             let k_inv = intrinsics.inv_matrix();
             let identity = k * k_inv;
 
-            let expected = Matrix3::<f64>::identity();
+            let expected: Mat3<f64> = Mat3::identity();
             for i in 0..3 {
                 for j in 0..3 {
-                    prop_assert!((identity[(i, j)] - expected[(i, j)]).abs() < 1e-9);
+                    prop_assert!((identity.get(i, j) - expected.get(i, j)).abs() < 1e-9);
                 }
             }
         }
@@ -3481,10 +3386,9 @@ mod tests {
             noise in 0.0..0.1f64 // pixels of noise
         ) {
             let intrinsics = CameraIntrinsics::new(800.0, 800.0, 400.0, 300.0);
-            let translation = Vector3::new(tx, ty, tz);
+            let translation = vec3(tx, ty, tz);
 
-            let r_obj = nalgebra::Rotation3::from_euler_angles(roll, pitch, yaw);
-            let rotation = r_obj.matrix().into_owned();
+            let rotation = rotation_from_euler_xyz(roll, pitch, yaw);
             let gt_pose = Pose::new(rotation, translation);
 
             let tag_size = 0.16;
@@ -3503,7 +3407,7 @@ mod tests {
                 let t_err = (est_pose.translation() - translation).norm();
                 prop_assert!(t_err < 0.1 + noise * 0.1, "Translation error {} too high for noise {}", t_err, noise);
 
-                let r_err = (est_pose.rotation_matrix() - rotation).norm();
+                let r_err = mat_frobenius(&(est_pose.rotation_matrix() - rotation));
                 prop_assert!(r_err < 0.1 + noise * 0.1, "Rotation error {} too high for noise {}", r_err, noise);
             }
         }
@@ -3513,7 +3417,7 @@ mod tests {
     /// Tests then perturb individual corners to drive the outlier-drop policy.
     fn synthetic_scene() -> (CameraIntrinsics, Pose, f64, [[f64; 2]; 4]) {
         let intrinsics = CameraIntrinsics::new(800.0, 800.0, 400.0, 300.0);
-        let pose = Pose::new(Matrix3::identity(), Vector3::new(0.0, 0.0, 1.5));
+        let pose = Pose::new(Mat3::identity(), vec3(0.0, 0.0, 1.5));
         let tag_size = 0.16;
         let obj_pts = centered_tag_corners(tag_size);
         let mut corners = [[0.0_f64; 2]; 4];
@@ -3525,9 +3429,9 @@ mod tests {
 
     /// `Σ_c⁻¹ = σ⁻²·I` for all four corners — the info matrices the
     /// outlier helper consumes directly.
-    fn isotropic_info(sigma_sq: f64) -> [Matrix2<f64>; 4] {
+    fn isotropic_info(sigma_sq: f64) -> [Mat2<f64>; 4] {
         let inv = 1.0 / sigma_sq;
-        let m = Matrix2::new(inv, 0.0, 0.0, inv);
+        let m = mat2(inv, 0.0, 0.0, inv);
         [m, m, m, m]
     }
 
@@ -3538,7 +3442,7 @@ mod tests {
         corners: &[[f64; 2]; 4],
         tag_size: f64,
         gt_pose: Pose,
-        info: &[Matrix2<f64>; 4],
+        info: &[Mat2<f64>; 4],
     ) -> Pose {
         let (pose, _) = crate::pose_weighted::refine_pose_lm_weighted_with_info(
             intrinsics, corners, tag_size, gt_pose, info,
@@ -3618,7 +3522,7 @@ mod tests {
         corners[0][0] += 50.0;
 
         let mut info = isotropic_info(4.0);
-        info[0] = Matrix2::zeros();
+        info[0] = zeros_mat();
 
         let (pose, _) = crate::pose_weighted::refine_pose_lm_weighted_with_info(
             &intrinsics,
@@ -3635,19 +3539,16 @@ mod tests {
         );
     }
 
-    fn assert_so3(r: &Matrix3<f64>, what: &str) {
-        let ortho = (r.transpose() * r - Matrix3::identity()).norm();
+    fn assert_so3(r: &Mat3<f64>, what: &str) {
+        let ortho = mat_frobenius(&(r.transpose() * *r - Mat3::identity()));
         assert!(ortho < 1e-12, "{what}: ‖RᵀR − I‖ = {ortho:e}");
-        assert!(
-            (r.determinant() - 1.0).abs() < 1e-12,
-            "{what}: det R = {}",
-            r.determinant()
-        );
+        let det = r.inverse_adj().1;
+        assert!((det - 1.0).abs() < 1e-12, "{what}: det R = {det}");
     }
 
     /// The metric homography of a camera-from-tag pose: `h = [r1 r2 t] / t_z`.
-    fn ippe_homography(rot: &Matrix3<f64>, t: &Vector3<f64>) -> Matrix3<f64> {
-        Matrix3::from_columns(&[rot.column(0).into_owned(), rot.column(1).into_owned(), *t]) / t.z
+    fn ippe_homography(rot: &Mat3<f64>, t: &Vec3<f64>) -> Mat3<f64> {
+        Matrix::from_cols([rot.col(0), rot.col(1), *t]).scale(1.0 / t.0[2])
     }
 
     proptest! {
@@ -3664,16 +3565,16 @@ mod tests {
             tz in 0.2f64..5.0,
         ) {
             let rot = if frontal {
-                *Rotation3::from_euler_angles(0.0, 0.0, yaw).matrix()
+                rotation_from_euler_xyz(0.0, 0.0, yaw)
             } else {
-                *Rotation3::from_euler_angles(roll, pitch, yaw).matrix()
+                rotation_from_euler_xyz(roll, pitch, yaw)
             };
-            let t = Vector3::new(tx, ty, tz);
+            let t = vec3(tx, ty, tz);
             let [a, b] = solve_ippe_square(&ippe_homography(&rot, &t))
                 .expect("a pose homography decomposes");
             assert_so3(&a.r, "branch A");
             assert_so3(&b.r, "branch B");
-            let err = (a.r - rot).norm().min((b.r - rot).norm());
+            let err = mat_frobenius(&(a.r - rot)).min(mat_frobenius(&(b.r - rot)));
             prop_assert!(err < 1e-9, "neither branch is the true rotation: {err:e}");
             prop_assert!((a.t - t).norm() < 1e-9 * t.norm());
         }
@@ -3681,14 +3582,14 @@ mod tests {
 
     #[test]
     fn ippe_square_rejects_non_finite_and_degenerate_homographies() {
-        let mut h = ippe_homography(&Matrix3::identity(), &Vector3::new(0.0, 0.0, 1.0));
-        h[(1, 2)] = f64::NAN;
+        let mut h = ippe_homography(&Mat3::identity(), &vec3(0.0, 0.0, 1.0));
+        h.set(1, 2, f64::NAN);
         assert!(
             solve_ippe_square(&h).is_none(),
             "NaN must not become a pose"
         );
-        h[(1, 2)] = f64::INFINITY;
+        h.set(1, 2, f64::INFINITY);
         assert!(solve_ippe_square(&h).is_none(), "∞ must not become a pose");
-        assert!(solve_ippe_square(&Matrix3::zeros()).is_none());
+        assert!(solve_ippe_square(&zeros_mat()).is_none());
     }
 }

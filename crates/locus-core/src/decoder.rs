@@ -19,19 +19,20 @@
 #![allow(unsafe_code, clippy::cast_sign_loss)]
 use crate::batch::{Matrix3x3, Point2f, quad_to_f32, quad_to_f64};
 use crate::config;
+use crate::linalg::{lu_solve_8x8, mat3, mat3_from_col_slice, vec3};
 use crate::simd::math::{bilinear_interpolate_fixed, rcp_nr};
 use crate::simd::roi::RoiCache;
 #[cfg(any(test, feature = "bench-internals"))]
 use bumpalo::Bump;
+use helicoid_linalg::Mat3;
 use multiversion::multiversion;
-use nalgebra::{SMatrix, SVector};
 
 use crate::workspace::WORKSPACE_ARENA;
 
 /// A 3x3 Homography matrix.
 pub struct Homography {
     /// The 3x3 homography matrix.
-    pub h: SMatrix<f64, 3, 3>,
+    pub h: Mat3<f64>,
 }
 
 /// A Digital Differential Analyzer (DDA) for incremental homography projection.
@@ -67,8 +68,12 @@ impl Homography {
     #[must_use]
     pub(crate) fn to_matrix3x3(&self) -> Matrix3x3 {
         let mut m = Matrix3x3::default();
-        for (slot, &val) in m.data.iter_mut().zip(self.h.iter()) {
-            *slot = val as f32;
+        let mut i = 0;
+        for c in 0..3 {
+            for r in 0..3 {
+                m.data[i] = self.h.get(r, c) as f32;
+                i += 1;
+            }
         }
         m
     }
@@ -77,7 +82,7 @@ impl Homography {
     #[must_use]
     pub(crate) fn from_matrix3x3(m: &Matrix3x3) -> Self {
         Self {
-            h: SMatrix::<f64, 3, 3>::from_column_slice(&m.data.map(f64::from)),
+            h: mat3_from_col_slice(&m.data.map(f64::from)),
         }
     }
 
@@ -89,20 +94,20 @@ impl Homography {
     #[must_use]
     pub fn to_dda(&self, u0: f64, v0: f64, du: f64, dv: f64) -> HomographyDda {
         let h = self.h;
-        let nx = h[(0, 0)] * u0 + h[(0, 1)] * v0 + h[(0, 2)];
-        let ny = h[(1, 0)] * u0 + h[(1, 1)] * v0 + h[(1, 2)];
-        let d = h[(2, 0)] * u0 + h[(2, 1)] * v0 + h[(2, 2)];
+        let nx = h.get(0, 0) * u0 + h.get(0, 1) * v0 + h.get(0, 2);
+        let ny = h.get(1, 0) * u0 + h.get(1, 1) * v0 + h.get(1, 2);
+        let d = h.get(2, 0) * u0 + h.get(2, 1) * v0 + h.get(2, 2);
 
         HomographyDda {
             nx,
             ny,
             d,
-            dnx_du: h[(0, 0)] * du,
-            dny_du: h[(1, 0)] * du,
-            dd_du: h[(2, 0)] * du,
-            dnx_dv: h[(0, 1)] * dv,
-            dny_dv: h[(1, 1)] * dv,
-            dd_dv: h[(2, 1)] * dv,
+            dnx_du: h.get(0, 0) * du,
+            dny_du: h.get(1, 0) * du,
+            dd_du: h.get(2, 0) * du,
+            dnx_dv: h.get(0, 1) * dv,
+            dny_dv: h.get(1, 1) * dv,
+            dd_dv: h.get(2, 1) * dv,
         }
     }
 
@@ -111,7 +116,7 @@ impl Homography {
     #[cfg(any(test, feature = "bench-internals"))]
     #[must_use]
     pub fn from_pairs(src: &[[f64; 2]; 4], dst: &[[f64; 2]; 4]) -> Option<Self> {
-        let mut a = SMatrix::<f64, 8, 9>::zeros();
+        let mut a = [[0.0_f64; 9]; 8];
 
         for i in 0..4 {
             let sx = src[i][0];
@@ -119,41 +124,34 @@ impl Homography {
             let dx = dst[i][0];
             let dy = dst[i][1];
 
-            a[(i * 2, 0)] = -sx;
-            a[(i * 2, 1)] = -sy;
-            a[(i * 2, 2)] = -1.0;
-            a[(i * 2, 6)] = sx * dx;
-            a[(i * 2, 7)] = sy * dx;
-            a[(i * 2, 8)] = dx;
+            a[i * 2][0] = -sx;
+            a[i * 2][1] = -sy;
+            a[i * 2][2] = -1.0;
+            a[i * 2][6] = sx * dx;
+            a[i * 2][7] = sy * dx;
+            a[i * 2][8] = dx;
 
-            a[(i * 2 + 1, 3)] = -sx;
-            a[(i * 2 + 1, 4)] = -sy;
-            a[(i * 2 + 1, 5)] = -1.0;
-            a[(i * 2 + 1, 6)] = sx * dy;
-            a[(i * 2 + 1, 7)] = sy * dy;
-            a[(i * 2 + 1, 8)] = dy;
+            a[i * 2 + 1][3] = -sx;
+            a[i * 2 + 1][4] = -sy;
+            a[i * 2 + 1][5] = -1.0;
+            a[i * 2 + 1][6] = sx * dy;
+            a[i * 2 + 1][7] = sy * dy;
+            a[i * 2 + 1][8] = dy;
         }
 
-        let mut b = SVector::<f64, 8>::zeros();
-        let mut m = SMatrix::<f64, 8, 8>::zeros();
+        let mut b = [0.0_f64; 8];
+        let mut m = [[0.0_f64; 8]; 8];
         for i in 0..8 {
             for j in 0..8 {
-                m[(i, j)] = a[(i, j)];
+                m[i][j] = a[i][j];
             }
-            b[i] = -a[(i, 8)];
+            b[i] = -a[i][8];
         }
 
-        m.lu().solve(&b).and_then(|h_vec| {
-            let mut h = SMatrix::<f64, 3, 3>::identity();
-            h[(0, 0)] = h_vec[0];
-            h[(0, 1)] = h_vec[1];
-            h[(0, 2)] = h_vec[2];
-            h[(1, 0)] = h_vec[3];
-            h[(1, 1)] = h_vec[4];
-            h[(1, 2)] = h_vec[5];
-            h[(2, 0)] = h_vec[6];
-            h[(2, 1)] = h_vec[7];
-            h[(2, 2)] = 1.0;
+        lu_solve_8x8(&m, &b).and_then(|h_vec| {
+            let h = mat3(
+                h_vec[0], h_vec[1], h_vec[2], h_vec[3], h_vec[4], h_vec[5], h_vec[6], h_vec[7], 1.0,
+            );
             let res = Self { h };
             for i in 0..4 {
                 let p_proj = res.project(src[i]);
@@ -170,90 +168,78 @@ impl Homography {
     /// Source points are assumed to be: `[(-1,-1), (1,-1), (1,1), (-1,1)]`.
     #[must_use]
     pub fn square_to_quad(dst: &[[f64; 2]; 4]) -> Option<Self> {
-        let mut b = SVector::<f64, 8>::zeros();
-        let mut m = SMatrix::<f64, 8, 8>::zeros();
+        let mut b = [0.0_f64; 8];
+        let mut m = [[0.0_f64; 8]; 8];
 
         // Hardcoded coefficients for src = [(-1,-1), (1,-1), (1,1), (-1,1)]
         // Point 0: (-1, -1) -> (x0, y0)
         let x0 = dst[0][0];
         let y0 = dst[0][1];
-        // h0 + h1 - h2 - x0*h6 - x0*h7 = -x0  =>  1, 1, -1, ..., -x0, -x0
-        m[(0, 0)] = 1.0;
-        m[(0, 1)] = 1.0;
-        m[(0, 2)] = -1.0;
-        m[(0, 6)] = -x0;
-        m[(0, 7)] = -x0;
+        m[0][0] = 1.0;
+        m[0][1] = 1.0;
+        m[0][2] = -1.0;
+        m[0][6] = -x0;
+        m[0][7] = -x0;
         b[0] = -x0;
-        // h3 + h4 - h5 - y0*h6 - y0*h7 = -y0  =>  ..., 1, 1, -1, -y0, -y0
-        m[(1, 3)] = 1.0;
-        m[(1, 4)] = 1.0;
-        m[(1, 5)] = -1.0;
-        m[(1, 6)] = -y0;
-        m[(1, 7)] = -y0;
+        m[1][3] = 1.0;
+        m[1][4] = 1.0;
+        m[1][5] = -1.0;
+        m[1][6] = -y0;
+        m[1][7] = -y0;
         b[1] = -y0;
 
         // Point 1: (1, -1) -> (x1, y1)
         let x1 = dst[1][0];
         let y1 = dst[1][1];
-        // -h0 + h1 + h2 + x1*h6 - x1*h7 = -x1
-        m[(2, 0)] = -1.0;
-        m[(2, 1)] = 1.0;
-        m[(2, 2)] = -1.0;
-        m[(2, 6)] = x1;
-        m[(2, 7)] = -x1;
+        m[2][0] = -1.0;
+        m[2][1] = 1.0;
+        m[2][2] = -1.0;
+        m[2][6] = x1;
+        m[2][7] = -x1;
         b[2] = -x1;
-        m[(3, 3)] = -1.0;
-        m[(3, 4)] = 1.0;
-        m[(3, 5)] = -1.0;
-        m[(3, 6)] = y1;
-        m[(3, 7)] = -y1;
+        m[3][3] = -1.0;
+        m[3][4] = 1.0;
+        m[3][5] = -1.0;
+        m[3][6] = y1;
+        m[3][7] = -y1;
         b[3] = -y1;
 
         // Point 2: (1, 1) -> (x2, y2)
         let x2 = dst[2][0];
         let y2 = dst[2][1];
-        // -h0 - h1 + h2 + x2*h6 + x2*h7 = -x2
-        m[(4, 0)] = -1.0;
-        m[(4, 1)] = -1.0;
-        m[(4, 2)] = -1.0;
-        m[(4, 6)] = x2;
-        m[(4, 7)] = x2;
+        m[4][0] = -1.0;
+        m[4][1] = -1.0;
+        m[4][2] = -1.0;
+        m[4][6] = x2;
+        m[4][7] = x2;
         b[4] = -x2;
-        m[(5, 3)] = -1.0;
-        m[(5, 4)] = -1.0;
-        m[(5, 5)] = -1.0;
-        m[(5, 6)] = y2;
-        m[(5, 7)] = y2;
+        m[5][3] = -1.0;
+        m[5][4] = -1.0;
+        m[5][5] = -1.0;
+        m[5][6] = y2;
+        m[5][7] = y2;
         b[5] = -y2;
 
         // Point 3: (-1, 1) -> (x3, y3)
         let x3 = dst[3][0];
         let y3 = dst[3][1];
-        // h0 - h1 + h2 - x3*h6 + x3*h7 = -x3
-        m[(6, 0)] = 1.0;
-        m[(6, 1)] = -1.0;
-        m[(6, 2)] = -1.0;
-        m[(6, 6)] = -x3;
-        m[(6, 7)] = x3;
+        m[6][0] = 1.0;
+        m[6][1] = -1.0;
+        m[6][2] = -1.0;
+        m[6][6] = -x3;
+        m[6][7] = x3;
         b[6] = -x3;
-        m[(7, 3)] = 1.0;
-        m[(7, 4)] = -1.0;
-        m[(7, 5)] = -1.0;
-        m[(7, 6)] = -y3;
-        m[(7, 7)] = y3;
+        m[7][3] = 1.0;
+        m[7][4] = -1.0;
+        m[7][5] = -1.0;
+        m[7][6] = -y3;
+        m[7][7] = y3;
         b[7] = -y3;
 
-        m.lu().solve(&b).and_then(|h_vec| {
-            let mut h = SMatrix::<f64, 3, 3>::identity();
-            h[(0, 0)] = h_vec[0];
-            h[(0, 1)] = h_vec[1];
-            h[(0, 2)] = h_vec[2];
-            h[(1, 0)] = h_vec[3];
-            h[(1, 1)] = h_vec[4];
-            h[(1, 2)] = h_vec[5];
-            h[(2, 0)] = h_vec[6];
-            h[(2, 1)] = h_vec[7];
-            h[(2, 2)] = 1.0;
+        lu_solve_8x8(&m, &b).and_then(|h_vec| {
+            let h = mat3(
+                h_vec[0], h_vec[1], h_vec[2], h_vec[3], h_vec[4], h_vec[5], h_vec[6], h_vec[7], 1.0,
+            );
             let res = Self { h };
             let src_unit = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
             for i in 0..4 {
@@ -270,19 +256,19 @@ impl Homography {
     /// Project a point using the homography.
     #[must_use]
     pub fn project(&self, p: [f64; 2]) -> [f64; 2] {
-        let res = self.h * SVector::<f64, 3>::new(p[0], p[1], 1.0);
+        let res = self.h * vec3(p[0], p[1], 1.0);
         // Guard the perspective divide: a near-zero `w` (point on the camera plane /
         // degenerate homography) would yield a non-finite result. Clamp to a tiny
         // sign-preserving epsilon so the divide stays finite — the projection becomes
         // large-but-finite, which callers reject via their reprojection-residual gate
         // (mirrors the `d.abs() < 1e-8` guard in `sample_points_warped`).
-        let w = res[2];
+        let w = res.0[2];
         let w = if w.abs() < 1e-12 {
             1e-12_f64.copysign(w)
         } else {
             w
         };
-        [res[0] / w, res[1] / w]
+        [res.0[0] / w, res.0[1] / w]
     }
 }
 
@@ -1064,15 +1050,15 @@ fn sample_grid_values_optimized(
     intensities: &mut [f64],
     n: usize,
 ) -> bool {
-    let h00 = h.h[(0, 0)] as f32;
-    let h01 = h.h[(0, 1)] as f32;
-    let h02 = h.h[(0, 2)] as f32;
-    let h10 = h.h[(1, 0)] as f32;
-    let h11 = h.h[(1, 1)] as f32;
-    let h12 = h.h[(1, 2)] as f32;
-    let h20 = h.h[(2, 0)] as f32;
-    let h21 = h.h[(2, 1)] as f32;
-    let h22 = h.h[(2, 2)] as f32;
+    let h00 = h.h.get(0, 0) as f32;
+    let h01 = h.h.get(0, 1) as f32;
+    let h02 = h.h.get(0, 2) as f32;
+    let h10 = h.h.get(1, 0) as f32;
+    let h11 = h.h.get(1, 1) as f32;
+    let h12 = h.h.get(1, 2) as f32;
+    let h20 = h.h.get(2, 0) as f32;
+    let h21 = h.h.get(2, 1) as f32;
+    let h22 = h.h.get(2, 2) as f32;
 
     let w_limit = (img.width - 1) as f32;
     let h_limit = (img.height - 1) as f32;
@@ -1631,9 +1617,9 @@ fn sample_points_warped<W: Warp>(
         let u = *u;
         let v = *v;
 
-        let nx = hm[(0, 0)] * u + hm[(0, 1)] * v + hm[(0, 2)];
-        let ny = hm[(1, 0)] * u + hm[(1, 1)] * v + hm[(1, 2)];
-        let d = hm[(2, 0)] * u + hm[(2, 1)] * v + hm[(2, 2)];
+        let nx = hm.get(0, 0) * u + hm.get(0, 1) * v + hm.get(0, 2);
+        let ny = hm.get(1, 0) * u + hm.get(1, 1) * v + hm.get(1, 2);
+        let d = hm.get(2, 0) * u + hm.get(2, 1) * v + hm.get(2, 2);
 
         if d.abs() < 1e-8 {
             return false;
@@ -3354,7 +3340,7 @@ mod tests {
         // Last row all-zero → the perspective weight w = 0 for every point, so an
         // unguarded `res/w` would be ±inf/NaN. The sign-preserving epsilon clamp must
         // keep the projection finite (callers then reject it via reprojection residual).
-        let h = SMatrix::<f64, 3, 3>::new(1.0, 0.0, 5.0, 0.0, 1.0, 7.0, 0.0, 0.0, 0.0);
+        let h = mat3(1.0, 0.0, 5.0, 0.0, 1.0, 7.0, 0.0, 0.0, 0.0);
         let hom = Homography { h };
         for p in [[0.0, 0.0], [3.0, -2.0], [1e6, 1e6]] {
             let out = hom.project(p);

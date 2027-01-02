@@ -1,11 +1,15 @@
 //! Board-level configuration and layout utilities.
 
 use crate::batch::{MAX_CANDIDATES, Point2f};
+use crate::linalg::{
+    Mat6, Vec6, chol_inverse, chol_solve_checked, mat_all_finite, mat2, mat3, mat6_filled, vec3,
+    zeros_mat,
+};
 use crate::pose::{
     BodyFrameNormalEquations, CameraIntrinsics, MAHALANOBIS_HUBER_K, Pose, PoseMatrix,
     mahalanobis_huber, projection_and_gradient, solve_ippe_square,
 };
-use nalgebra::{Matrix2, Matrix3, Matrix6, Vector3, Vector6};
+use helicoid_linalg::{Mat2, Vec3};
 use std::sync::Arc;
 
 // ── Board configuration error ──────────────────────────────────────────────
@@ -359,7 +363,7 @@ pub struct BoardPose {
     pub pose: Pose,
     /// The 6x6 pose covariance matrix in se(3) tangent space.
     /// Order: rotation first, `[ωx, ωy, ωz, vx, vy, vz]`, body frame.
-    pub covariance: Matrix6<f64>,
+    pub covariance: Mat6,
 }
 
 // ── Generic Correspondence Interface ──────────────────────────────────────
@@ -393,9 +397,9 @@ pub struct PointCorrespondences<'a> {
     /// Corresponding 3D model points (board frame, metres). Length = M.
     pub object_points: &'a [[f64; 3]],
     /// Pre-inverted observation covariances (information matrices). Length = M.
-    /// Must be positive semi-definite; use [`Matrix2::identity`] for isotropic
+    /// Must be positive semi-definite; use `Mat2::identity()` for isotropic
     /// unit weighting.
-    pub information_matrices: &'a [Matrix2<f64>],
+    pub information_matrices: &'a [Mat2<f64>],
     /// Number of consecutive points forming one logical correspondence group.
     /// `M` must be an exact multiple of `group_size`.
     pub group_size: usize,
@@ -489,12 +493,13 @@ fn project_marker(
         .iter_mut()
         .zip(&corr.object_points[start..start + MARKER_GROUP])
     {
-        let p_cam = pose.apply(&Vector3::new(obj[0], obj[1], obj[2]));
-        if p_cam.z < 1e-4 {
+        let p_cam = pose.apply(&vec3(obj[0], obj[1], obj[2]));
+        if p_cam.0[2] < 1e-4 {
             return None;
         }
-        let z_inv = 1.0 / p_cam.z;
-        *slot = projection_and_gradient(intrinsics, p_cam.x * z_inv, p_cam.y * z_inv, z_inv).0;
+        let z_inv = 1.0 / p_cam.0[2];
+        *slot =
+            projection_and_gradient(intrinsics, p_cam.0[0] * z_inv, p_cam.0[1] * z_inv, z_inv).0;
     }
     Some(out)
 }
@@ -641,12 +646,12 @@ fn sample_reprojection_score(
         let start = s_val * gs;
         for k in start..(start + gs) {
             let obj = corr.object_points[k];
-            let p_cam = pose.apply(&Vector3::new(obj[0], obj[1], obj[2]));
-            if p_cam.z < 1e-4 {
+            let p_cam = pose.apply(&vec3(obj[0], obj[1], obj[2]));
+            if p_cam.0[2] < 1e-4 {
                 return f64::INFINITY;
             }
-            let z_inv = 1.0 / p_cam.z;
-            let [u, v] = intrinsics.distort_normalized(p_cam.x * z_inv, p_cam.y * z_inv);
+            let z_inv = 1.0 / p_cam.0[2];
+            let [u, v] = intrinsics.distort_normalized(p_cam.0[0] * z_inv, p_cam.0[1] * z_inv);
             let du = u - f64::from(corr.image_points[k].x);
             let dv = v - f64::from(corr.image_points[k].y);
             sum_sq += du * du + dv * dv;
@@ -684,20 +689,20 @@ fn gn_step_on_sample(
     let m = pose.matrix();
     let mut ne = BodyFrameNormalEquations::new(&m.r);
     let gs = corr.group_size;
-    let w = Matrix2::identity();
+    let w = Mat2::identity();
 
     for &s_val in sample {
         let start = s_val * gs;
         for k in start..(start + gs) {
             let obj = corr.object_points[k];
-            let p_world = Vector3::new(obj[0], obj[1], obj[2]);
+            let p_world = vec3(obj[0], obj[1], obj[2]);
             let p_cam = m.apply(&p_world);
-            if p_cam.z < 1e-4 {
+            if p_cam.0[2] < 1e-4 {
                 continue;
             }
-            let z_inv = 1.0 / p_cam.z;
-            let xn = p_cam.x * z_inv;
-            let yn = p_cam.y * z_inv;
+            let z_inv = 1.0 / p_cam.0[2];
+            let xn = p_cam.0[0] * z_inv;
+            let yn = p_cam.0[1] * z_inv;
             let ([u, v], du_dp, dv_dp) = projection_and_gradient(intrinsics, xn, yn, z_inv);
             let res_u = f64::from(corr.image_points[k].x) - u;
             let res_v = f64::from(corr.image_points[k].y) - v;
@@ -707,8 +712,8 @@ fn gn_step_on_sample(
     }
 
     let (jtj, jtr) = ne.finish();
-    if let Some(chol) = jtj.cholesky() {
-        pose.retract(&chol.solve(&jtr))
+    if let Some(step) = chol_solve_checked(&jtj, jtr) {
+        pose.retract(&step)
     } else {
         *pose
     }
@@ -739,7 +744,7 @@ fn ippe_branches_from_sample_homography(
     sample: &[usize; 4],
     corr: &PointCorrespondences<'_>,
     intrinsics: &CameraIntrinsics,
-) -> Option<([Pose; 2], Vector3<f64>)> {
+) -> Option<([Pose; 2], Vec3<f64>)> {
     let gs = corr.group_size;
     let n = 4 * gs;
 
@@ -773,21 +778,12 @@ fn ippe_branches_from_sample_homography(
     }
     let scale_o = std::f64::consts::SQRT_2 / mean_dist;
 
-    // Build A^T A (9 × 9) symmetric matrix in place.  For each correspondence
-    // we accumulate 2 DLT rows (u-row and v-row).
-    let mut ata = nalgebra::Matrix::<f64, nalgebra::U9, nalgebra::U9, _>::zeros();
+    let mut ata = [[0.0_f64; 9]; 9];
     for &s_val in sample {
         let start = s_val * gs;
         for k in start..(start + gs) {
             let x = (corr.object_points[k][0] - cx_o) * scale_o;
             let y = (corr.object_points[k][1] - cy_o) * scale_o;
-            // Undistort to IDEAL normalized coords before the DLT/IPPE seed — the
-            // homography model is pinhole, so feeding distorted pixels would bias
-            // the seed on a distorted camera (identity for DistortionCoeffs::None,
-            // so undistorted results are unchanged).
-            // Checked: a correspondence the lens model cannot invert is skipped rather than
-            // contributing a bogus DLT row. The seed is over-determined, so dropping one is
-            // strictly better than biasing all of them.
             let Some([ux, uy]) = intrinsics.undistort_pixel_checked(
                 f64::from(corr.image_points[k].x),
                 f64::from(corr.image_points[k].y),
@@ -802,54 +798,47 @@ fn ippe_branches_from_sample_homography(
             let r2 = [0.0, 0.0, 0.0, -x, -y, -1.0, v * x, v * y, v];
             for i in 0..9 {
                 for j in i..9 {
-                    ata[(i, j)] += r1[i] * r1[j] + r2[i] * r2[j];
+                    ata[i][j] += r1[i] * r1[j] + r2[i] * r2[j];
                 }
             }
         }
     }
     // Mirror upper → lower.
     for i in 1..9 {
-        for j in 0..i {
-            ata[(i, j)] = ata[(j, i)];
+        let (upper, lower) = ata.split_at_mut(i);
+        for (j, row) in upper.iter().enumerate() {
+            lower[0][j] = row[i];
         }
     }
 
-    // `h33` is the image of the centred board origin, i.e. the depth of the sample
-    // centroid, so it is positive for any board in front of the camera and fixing it
-    // to 1 only picks the homography's scale. That turns the 9 × 9 eigenproblem (the
-    // seed's former cost: ~3 µs per RANSAC sample, of which there are at least
-    // `k_min` per estimate) into an 8 × 8 Cholesky solve on blocks of the same `AᵀA`.
-    // The seed is polished by Gauss–Newton and the final pose by the AW-LM, which
-    // land on the same optimum: the board metrics move by at most 1.1e-7 relative.
-    let m8 = ata.fixed_view::<8, 8>(0, 0).into_owned();
-    let b8 = -ata.fixed_view::<8, 1>(0, 8).into_owned();
-    let h8 = m8.cholesky()?.solve(&b8);
-    let h_n = Matrix3::new(h8[0], h8[1], h8[2], h8[3], h8[4], h8[5], h8[6], h8[7], 1.0);
-
-    // Un-normalise the object-side scaling: the homography we want maps
-    // *centred-but-unscaled* board coords (X - cx_o, Y - cy_o, 1) → normalised
-    // image.  The scaler we applied to (X, Y) was uniform `scale_o`, so we
-    // undo it by scaling the first two columns of H_n.
-    let mut h_metric = h_n;
-    h_metric.column_mut(0).scale_mut(scale_o);
-    h_metric.column_mut(1).scale_mut(scale_o);
-
-    // Positive depth at the centred origin (`h_metric.col(2)`) holds by construction:
-    // `h33 = 1`, and the column scaling above leaves it alone.
+    let m8: helicoid_linalg::Matrix<f64, 8, 8> =
+        helicoid_linalg::Matrix::from_cols(core::array::from_fn(|j| {
+            helicoid_linalg::Vector(core::array::from_fn(|i| ata[i][j]))
+        }));
+    let b8 = helicoid_linalg::Vector(core::array::from_fn(|i| -ata[i][8]));
+    let h8 = chol_solve_checked(&m8, b8)?.0;
+    let h_metric = mat3(
+        h8[0] * scale_o,
+        h8[1] * scale_o,
+        h8[2],
+        h8[3] * scale_o,
+        h8[4] * scale_o,
+        h8[5],
+        h8[6] * scale_o,
+        h8[7] * scale_o,
+        1.0,
+    );
 
     let [pose_a, pose_b] = solve_ippe_square(&h_metric)?;
-    if !pose_a
-        .r
-        .iter()
-        .chain(pose_a.t.iter())
-        .chain(pose_b.r.iter())
-        .chain(pose_b.t.iter())
-        .all(|v| v.is_finite())
+    if !mat_all_finite(&pose_a.r)
+        || !crate::linalg::vec_all_finite(&pose_a.t)
+        || !mat_all_finite(&pose_b.r)
+        || !crate::linalg::vec_all_finite(&pose_b.t)
     {
         return None;
     }
 
-    let centroid_offset = Vector3::new(cx_o, cy_o, 0.0);
+    let centroid_offset = vec3(cx_o, cy_o, 0.0);
     Some(([Pose::from(pose_a), Pose::from(pose_b)], centroid_offset))
 }
 
@@ -1027,8 +1016,8 @@ impl RobustPoseSolver {
             inset,
         ) {
             Some((pose_3, cov_3, _g_dropped)) => {
-                let cov_3_finite = cov_3.iter().all(|v| v.is_finite());
-                let cov_4_finite = covariance.iter().all(|v| v.is_finite());
+                let cov_3_finite = mat_all_finite(&cov_3);
+                let cov_4_finite = mat_all_finite(&covariance);
                 if cov_3_finite || !cov_4_finite {
                     (pose_3, cov_3)
                 } else {
@@ -1242,13 +1231,14 @@ impl RobustPoseSolver {
 
             for k in start..(start + gs) {
                 let obj = corr.object_points[k];
-                let p_cam = pose.apply(&Vector3::new(obj[0], obj[1], obj[2]));
-                if p_cam.z < 1e-4 {
+                let p_cam = pose.apply(&vec3(obj[0], obj[1], obj[2]));
+                if p_cam.0[2] < 1e-4 {
                     valid_group = false;
                     break;
                 }
-                let z_inv = 1.0 / p_cam.z;
-                let [px, py] = intrinsics.distort_normalized(p_cam.x * z_inv, p_cam.y * z_inv);
+                let z_inv = 1.0 / p_cam.0[2];
+                let [px, py] =
+                    intrinsics.distort_normalized(p_cam.0[0] * z_inv, p_cam.0[1] * z_inv);
                 let dx = px - f64::from(corr.image_points[k].x);
                 let dy = py - f64::from(corr.image_points[k].y);
                 sum_sq += dx * dx + dy * dy;
@@ -1288,7 +1278,7 @@ impl RobustPoseSolver {
         let mut ne = BodyFrameNormalEquations::new(&m.r);
         let gs = corr.group_size;
         let num_groups = corr.num_groups();
-        let w = Matrix2::identity();
+        let w = Mat2::identity();
 
         for g in 0..num_groups {
             if (inlier_mask[g / 64] & (1 << (g % 64))) == 0 {
@@ -1298,14 +1288,14 @@ impl RobustPoseSolver {
 
             for k in start..(start + gs) {
                 let obj = corr.object_points[k];
-                let p_world = Vector3::new(obj[0], obj[1], obj[2]);
+                let p_world = vec3(obj[0], obj[1], obj[2]);
                 let p_cam = m.apply(&p_world);
-                if p_cam.z < 1e-4 {
+                if p_cam.0[2] < 1e-4 {
                     continue;
                 }
-                let z_inv = 1.0 / p_cam.z;
-                let xn = p_cam.x * z_inv;
-                let yn = p_cam.y * z_inv;
+                let z_inv = 1.0 / p_cam.0[2];
+                let xn = p_cam.0[0] * z_inv;
+                let yn = p_cam.0[1] * z_inv;
                 let ([u, v], du_dp, dv_dp) = projection_and_gradient(intrinsics, xn, yn, z_inv);
                 let res_u = f64::from(corr.image_points[k].x) - u;
                 let res_v = f64::from(corr.image_points[k].y) - v;
@@ -1318,8 +1308,8 @@ impl RobustPoseSolver {
 
         // Solve the normal equations; return original pose if system is singular.
         let (jtj, jtr) = ne.finish();
-        if let Some(chol) = jtj.cholesky() {
-            pose.retract(&chol.solve(&jtr))
+        if let Some(step) = chol_solve_checked(&jtj, jtr) {
+            pose.retract(&step)
         } else {
             *pose
         }
@@ -1338,18 +1328,18 @@ impl RobustPoseSolver {
         k: usize,
     ) -> Option<f64> {
         let obj = corr.object_points[k];
-        let p_cam = pose.apply(&Vector3::new(obj[0], obj[1], obj[2]));
-        if p_cam.z < 1e-4 {
+        let p_cam = pose.apply(&vec3(obj[0], obj[1], obj[2]));
+        if p_cam.0[2] < 1e-4 {
             return None;
         }
-        let z_inv = 1.0 / p_cam.z;
-        let [u, v] = intrinsics.distort_normalized(p_cam.x * z_inv, p_cam.y * z_inv);
+        let z_inv = 1.0 / p_cam.0[2];
+        let [u, v] = intrinsics.distort_normalized(p_cam.0[0] * z_inv, p_cam.0[1] * z_inv);
         let res_u = f64::from(corr.image_points[k].x) - u;
         let res_v = f64::from(corr.image_points[k].y) - v;
         let info = corr.information_matrices[k];
         Some(
-            res_u * (info[(0, 0)] * res_u + info[(0, 1)] * res_v)
-                + res_v * (info[(1, 0)] * res_u + info[(1, 1)] * res_v),
+            res_u * (info.get(0, 0) * res_u + info.get(0, 1) * res_v)
+                + res_v * (info.get(1, 0) * res_u + info.get(1, 1) * res_v),
         )
     }
 
@@ -1455,7 +1445,7 @@ impl RobustPoseSolver {
         inlier_mask: &[u64; 16],
         threshold: f64,
         inset: Option<CornerInset<'_>>,
-    ) -> Option<(Pose, Matrix6<f64>, usize)> {
+    ) -> Option<(Pose, Mat6, usize)> {
         const DOMINANCE_RATIO: f64 = 2.0;
 
         if threshold <= 0.0 {
@@ -1533,12 +1523,12 @@ impl RobustPoseSolver {
         intrinsics: &CameraIntrinsics,
         inlier_mask: &[u64; 16],
         inset: Option<CornerInset<'_>>,
-    ) -> (Pose, Matrix6<f64>) {
+    ) -> (Pose, Mat6) {
         let gs = corr.group_size;
         let num_groups = corr.num_groups();
         let inset = inset.filter(|_| gs == MARKER_GROUP);
 
-        let compute_equations = |current_pose: &Pose| -> (f64, Matrix6<f64>, Vector6<f64>) {
+        let compute_equations = |current_pose: &Pose| -> (f64, Mat6, Vec6) {
             let m = current_pose.matrix();
             let mut ne = BodyFrameNormalEquations::new(&m.r);
             let mut total_cost = 0.0;
@@ -1552,15 +1542,15 @@ impl RobustPoseSolver {
 
                 for k in start..(start + gs) {
                     let obj = corr.object_points[k];
-                    let p_world = Vector3::new(obj[0], obj[1], obj[2]);
+                    let p_world = vec3(obj[0], obj[1], obj[2]);
                     let p_cam = m.apply(&p_world);
-                    if p_cam.z < 1e-4 {
+                    if p_cam.0[2] < 1e-4 {
                         total_cost += 1e6;
                         continue;
                     }
-                    let z_inv = 1.0 / p_cam.z;
-                    let xn = p_cam.x * z_inv;
-                    let yn = p_cam.y * z_inv;
+                    let z_inv = 1.0 / p_cam.0[2];
+                    let xn = p_cam.0[0] * z_inv;
+                    let yn = p_cam.0[1] * z_inv;
                     let ([u, v], du_dp, dv_dp) = projection_and_gradient(intrinsics, xn, yn, z_inv);
 
                     // The observed corner, moved back out by the board's photometric inset
@@ -1578,33 +1568,20 @@ impl RobustPoseSolver {
                     total_cost += cost;
 
                     // Right (body-frame) SE(3) normal equations with W = info·weight.
-                    ne.add(&p_world, &du_dp, &dv_dp, res_u, res_v, &(info * weight));
+                    ne.add(&p_world, &du_dp, &dv_dp, res_u, res_v, &info.scale(weight));
                 }
             }
             let (jtj, jtr) = ne.finish();
             (total_cost, jtj, jtr)
         };
 
-        // Shared Nielsen trust-region core (adapting the closure's `(cost, jtj,
-        // jtr)` order). This replaces the board LM's previous plain-`λδ` predicted
-        // reduction + additive damping with the canonical, self-consistent form.
         let (pose, cur_jtj) =
             crate::pose::nielsen_lm(*initial_pose, &crate::pose::NielsenConfig::POSE, |p| {
                 let (cost, jtj, jtr) = compute_equations(p);
                 (jtj, jtr, cost)
             });
 
-        // Singular OR near-singular `JᵀWJ` (e.g. degenerate inlier geometry
-        // that the LO-RANSAC gate failed to reject) makes the
-        // inverse-Hessian covariance ill-defined. `try_inverse` only
-        // catches EXACT singularity (LU zero pivot); near-singular Hessians
-        // invert to finite-but-absurd matrices (~1e15-1e30). Emit a
-        // NaN-filled sentinel in both cases; downstream consumers branch
-        // on `cov[(0,0)].is_nan()`.
-        let covariance = match cur_jtj.try_inverse() {
-            Some(inv) if inv.iter().all(|v| v.is_finite()) => inv,
-            _ => Matrix6::from_element(f64::NAN),
-        };
+        let covariance = chol_inverse(&cur_jtj).unwrap_or_else(|| mat6_filled(f64::NAN));
         (pose, covariance)
     }
 }
@@ -1632,7 +1609,7 @@ pub struct BoardEstimator {
     // [`solve_seed_from_sample_homography`] / [`RobustPoseSolver::lo_ransac_loop`]).
     scratch_img: Box<[Point2f]>,
     scratch_obj: Box<[[f64; 3]]>,
-    scratch_info: Box<[Matrix2<f64>]>,
+    scratch_info: Box<[Mat2<f64>]>,
     scratch_class: Box<[u8]>,
 }
 
@@ -1655,7 +1632,7 @@ impl BoardEstimator {
             solver: RobustPoseSolver::new(),
             scratch_img: vec![Point2f { x: 0.0, y: 0.0 }; Self::MAX_CORR].into_boxed_slice(),
             scratch_obj: vec![[0.0f64; 3]; Self::MAX_CORR].into_boxed_slice(),
-            scratch_info: vec![Matrix2::zeros(); Self::MAX_CORR].into_boxed_slice(),
+            scratch_info: vec![zeros_mat(); Self::MAX_CORR].into_boxed_slice(),
             scratch_class: vec![0u8; Self::MAX_CORR].into_boxed_slice(),
         }
     }
@@ -1736,14 +1713,13 @@ impl BoardEstimator {
                 self.scratch_class[base + j] = estimator_class(batch.corner_refined[i], j);
                 // Invert the per-corner covariance into an information matrix.
                 // Fall back to identity if the covariance is singular.
-                self.scratch_info[base + j] = Matrix2::new(
+                self.scratch_info[base + j] = crate::linalg::try_inverse_2x2(&mat2(
                     f64::from(batch.corner_covariances[i][j * 4]),
                     f64::from(batch.corner_covariances[i][j * 4 + 1]),
                     f64::from(batch.corner_covariances[i][j * 4 + 2]),
                     f64::from(batch.corner_covariances[i][j * 4 + 3]),
-                )
-                .try_inverse()
-                .unwrap_or_else(Matrix2::identity);
+                ))
+                .unwrap_or_else(Mat2::identity);
             }
 
             g += 1;
@@ -1768,7 +1744,8 @@ impl BoardEstimator {
 mod tests {
     use super::*;
     use crate::batch::{CandidateState, DetectionBatch, DetectionBatchView, Point2f};
-    use nalgebra::{Matrix3, UnitQuaternion};
+    use crate::linalg::{quat_angle_to, rotation_from_axis_angle};
+    use helicoid_linalg::Mat3;
 
     /// Classes read from `corner_refined`'s per-corner bits: the X-junction fit gets its own,
     /// inset-free class rather than sharing the gradient-orthogonality pass's inset.
@@ -1849,7 +1826,7 @@ mod tests {
             let Some(obj) = opt_pts else { continue };
 
             for (j, pt) in obj.iter().enumerate() {
-                let p_world = Vector3::new(pt[0], pt[1], pt[2]);
+                let p_world = vec3(pt[0], pt[1], pt[2]);
                 let proj = pose.project(&p_world, intrinsics);
                 batch.corners[n][j] = Point2f {
                     x: proj[0] as f32,
@@ -1858,20 +1835,20 @@ mod tests {
             }
 
             // Center-origin convention: encode the tag's geometric center in camera frame.
-            let center = Vector3::new(
+            let center = vec3(
                 (obj[0][0] + obj[2][0]) * 0.5,
                 (obj[0][1] + obj[2][1]) * 0.5,
                 (obj[0][2] + obj[2][2]) * 0.5,
             );
             let det_t = pose.rotation_matrix() * center + pose.translation();
             batch.poses[n].data = [
-                det_t.x as f32,
-                det_t.y as f32,
-                det_t.z as f32,
+                det_t.0[0] as f32,
+                det_t.0[1] as f32,
+                det_t.0[2] as f32,
                 q.w as f32,
-                q.i as f32,
-                q.j as f32,
-                q.k as f32,
+                q.x as f32,
+                q.y as f32,
+                q.z as f32,
             ];
 
             for j in 0..4 {
@@ -1899,7 +1876,7 @@ mod tests {
         obj_points: &[Option<[[f64; 3]; 4]>],
         view: &DetectionBatchView<'_>,
         _estimator: &BoardEstimator,
-    ) -> (Vec<Point2f>, Vec<[f64; 3]>, Vec<Matrix2<f64>>) {
+    ) -> (Vec<Point2f>, Vec<[f64; 3]>, Vec<Mat2<f64>>) {
         let num_valid = view.len();
         let mut img = Vec::with_capacity(num_valid * 4);
         let mut obj = Vec::with_capacity(num_valid * 4);
@@ -1911,7 +1888,7 @@ mod tests {
             for (j, &obj_pt) in pts.iter().enumerate() {
                 img.push(view.corners[b_idx][j]);
                 obj.push(obj_pt);
-                info.push(Matrix2::identity());
+                info.push(Mat2::identity());
             }
         }
 
@@ -1933,7 +1910,7 @@ mod tests {
             let id = batch.ids[i] as usize;
             let obj = obj_points[id].unwrap();
             for (j, pt) in obj.iter().enumerate() {
-                let p_world = Vector3::new(pt[0], pt[1], pt[2]);
+                let p_world = vec3(pt[0], pt[1], pt[2]);
                 let proj = pose.project(&p_world, intrinsics);
                 let dx = proj[0] - f64::from(batch.corners[i][j].x);
                 let dy = proj[1] - f64::from(batch.corners[i][j].y);
@@ -2098,7 +2075,7 @@ mod tests {
         let config = math_test_config();
         let estimator = BoardEstimator::new(Arc::clone(&config));
         let intrinsics = test_intrinsics();
-        let pose = Pose::new(Matrix3::identity(), Vector3::new(0.0, 0.0, 1.0));
+        let pose = Pose::new(Mat3::identity(), vec3(0.0, 0.0, 1.0));
         let (mut batch, num_valid) = build_synthetic_batch(&config.obj_points, &pose, &intrinsics);
         let v = batch.partition(num_valid);
         let view = batch.view(v);
@@ -2124,13 +2101,13 @@ mod tests {
         let config = math_test_config();
         let estimator = BoardEstimator::new(Arc::clone(&config));
         let intrinsics = test_intrinsics();
-        let true_pose = Pose::new(Matrix3::identity(), Vector3::new(0.0, 0.0, 1.0));
+        let true_pose = Pose::new(Mat3::identity(), vec3(0.0, 0.0, 1.0));
         let (mut batch, num_valid) =
             build_synthetic_batch(&config.obj_points, &true_pose, &intrinsics);
         let v = batch.partition(num_valid);
         let view = batch.view(v);
 
-        let bad_pose = Pose::new(Matrix3::identity(), Vector3::new(0.5, 0.0, 1.0));
+        let bad_pose = Pose::new(Mat3::identity(), vec3(0.5, 0.0, 1.0));
         let (img, obj, info) =
             build_correspondences_from_batch(&config.obj_points, &view, &estimator);
         let corr = PointCorrespondences {
@@ -2154,7 +2131,7 @@ mod tests {
         let config = math_test_config();
         let estimator = BoardEstimator::new(Arc::clone(&config));
         let intrinsics = test_intrinsics();
-        let pose = Pose::new(Matrix3::identity(), Vector3::new(0.0, 0.0, 1.0));
+        let pose = Pose::new(Mat3::identity(), vec3(0.0, 0.0, 1.0));
         let (mut batch, num_valid) = build_synthetic_batch(&config.obj_points, &pose, &intrinsics);
         let v = batch.partition(num_valid);
         let view = batch.view(v);
@@ -2185,13 +2162,13 @@ mod tests {
         let config = math_test_config();
         let estimator = BoardEstimator::new(Arc::clone(&config));
         let intrinsics = test_intrinsics();
-        let true_pose = Pose::new(Matrix3::identity(), Vector3::new(0.0, 0.0, 1.0));
+        let true_pose = Pose::new(Mat3::identity(), vec3(0.0, 0.0, 1.0));
         let (mut batch, num_valid) =
             build_synthetic_batch(&config.obj_points, &true_pose, &intrinsics);
         let v = batch.partition(num_valid);
         let view = batch.view(v);
 
-        let perturbed = Pose::new(Matrix3::identity(), Vector3::new(0.02, 0.0, 1.0));
+        let perturbed = Pose::new(Mat3::identity(), vec3(0.02, 0.0, 1.0));
         let (img, obj, info) =
             build_correspondences_from_batch(&config.obj_points, &view, &estimator);
         let corr = PointCorrespondences {
@@ -2221,7 +2198,7 @@ mod tests {
         let config = math_test_config();
         let estimator = BoardEstimator::new(Arc::clone(&config));
         let intrinsics = test_intrinsics();
-        let true_pose = Pose::new(Matrix3::identity(), Vector3::new(0.0, 0.0, 1.0));
+        let true_pose = Pose::new(Mat3::identity(), vec3(0.0, 0.0, 1.0));
         let (mut batch, num_valid) =
             build_synthetic_batch(&config.obj_points, &true_pose, &intrinsics);
         let v = batch.partition(num_valid);
@@ -2278,7 +2255,7 @@ mod tests {
         let config = math_test_config();
         let estimator = BoardEstimator::new(Arc::clone(&config));
         let intrinsics = test_intrinsics();
-        let true_pose = Pose::new(Matrix3::identity(), Vector3::new(0.0, 0.0, 1.0));
+        let true_pose = Pose::new(Mat3::identity(), vec3(0.0, 0.0, 1.0));
         let (mut batch, num_valid) =
             build_synthetic_batch(&config.obj_points, &true_pose, &intrinsics);
         let v = batch.partition(num_valid);
@@ -2328,7 +2305,7 @@ mod tests {
         let config = math_test_config();
         let estimator = BoardEstimator::new(Arc::clone(&config));
         let intrinsics = test_intrinsics();
-        let pose = Pose::new(Matrix3::identity(), Vector3::new(0.0, 0.0, 1.0));
+        let pose = Pose::new(Mat3::identity(), vec3(0.0, 0.0, 1.0));
         let (mut batch, num_valid) = build_synthetic_batch(&config.obj_points, &pose, &intrinsics);
         let v = batch.partition(num_valid);
         let view = batch.view(v);
@@ -2357,13 +2334,13 @@ mod tests {
         let config = math_test_config();
         let estimator = BoardEstimator::new(Arc::clone(&config));
         let intrinsics = test_intrinsics();
-        let true_pose = Pose::new(Matrix3::identity(), Vector3::new(0.0, 0.0, 1.0));
+        let true_pose = Pose::new(Mat3::identity(), vec3(0.0, 0.0, 1.0));
         let (mut batch, num_valid) =
             build_synthetic_batch(&config.obj_points, &true_pose, &intrinsics);
         let v = batch.partition(num_valid);
         let view = batch.view(v);
 
-        let perturbed = Pose::new(Matrix3::identity(), Vector3::new(0.02, -0.01, 1.0));
+        let perturbed = Pose::new(Mat3::identity(), vec3(0.02, -0.01, 1.0));
         let (img, obj, info) =
             build_correspondences_from_batch(&config.obj_points, &view, &estimator);
         let corr = PointCorrespondences {
@@ -2386,7 +2363,7 @@ mod tests {
 
         for i in 0..6 {
             assert!(
-                cov[(i, i)] >= 0.0,
+                cov.get(i, i) >= 0.0,
                 "covariance diagonal [{i},{i}] must be non-negative"
             );
         }
@@ -2398,7 +2375,7 @@ mod tests {
         let config = math_test_config();
         let estimator = BoardEstimator::new(Arc::clone(&config));
         let intrinsics = test_intrinsics();
-        let pose = Pose::new(Matrix3::identity(), Vector3::new(0.0, 0.0, 1.0));
+        let pose = Pose::new(Mat3::identity(), vec3(0.0, 0.0, 1.0));
         let (mut batch, num_valid) = build_synthetic_batch(&config.obj_points, &pose, &intrinsics);
         let v = batch.partition(num_valid);
         let view = batch.view(v);
@@ -2419,10 +2396,10 @@ mod tests {
         for i in 0..6 {
             for j in (i + 1)..6 {
                 assert!(
-                    (cov[(i, j)] - cov[(j, i)]).abs() < 1e-12,
+                    (cov.get(i, j) - cov.get(j, i)).abs() < 1e-12,
                     "covariance must be symmetric: [{i},{j}]={} ≠ [{j},{i}]={}",
-                    cov[(i, j)],
-                    cov[(j, i)]
+                    cov.get(i, j),
+                    cov.get(j, i)
                 );
             }
         }
@@ -2436,7 +2413,7 @@ mod tests {
         let config = math_test_config();
         let estimator = BoardEstimator::new(Arc::clone(&config));
         let intrinsics = test_intrinsics();
-        let pose = Pose::new(Matrix3::identity(), Vector3::new(0.0, 0.0, 1.0));
+        let pose = Pose::new(Mat3::identity(), vec3(0.0, 0.0, 1.0));
         let (mut batch, num_valid) = build_synthetic_batch(&config.obj_points, &pose, &intrinsics);
         let v = batch.partition(num_valid);
         let view = batch.view(v);
@@ -2456,16 +2433,16 @@ mod tests {
         let (_, cov) = solver.refine_aw_lm(&pose, &corr, &intrinsics, &no_inliers, None);
 
         assert!(
-            cov[(0, 0)].is_nan(),
+            cov.get(0, 0).is_nan(),
             "expected NaN-sentinel covariance for singular JᵀWJ, got cov[0,0]={}",
-            cov[(0, 0)]
+            cov.get(0, 0)
         );
         for r in 0..6 {
             for c in 0..6 {
                 assert!(
-                    cov[(r, c)].is_nan(),
+                    cov.get(r, c).is_nan(),
                     "all entries must be NaN: cov[{r},{c}]={}",
-                    cov[(r, c)]
+                    cov.get(r, c)
                 );
             }
         }
@@ -2501,7 +2478,7 @@ mod tests {
         let config = math_test_config();
         let mut estimator = BoardEstimator::new(Arc::clone(&config));
         let intrinsics = test_intrinsics();
-        let true_pose = Pose::new(Matrix3::identity(), Vector3::new(0.05, -0.03, 1.5));
+        let true_pose = Pose::new(Mat3::identity(), vec3(0.05, -0.03, 1.5));
         let (mut batch, n) = build_synthetic_batch(&config.obj_points, &true_pose, &intrinsics);
         let v = batch.partition(n);
 
@@ -2517,7 +2494,7 @@ mod tests {
 
         let est_q = board_pose.pose.quaternion();
         let true_q = true_pose.quaternion();
-        let r_error = est_q.angle_to(&true_q).to_degrees();
+        let r_error = quat_angle_to(&est_q, &true_q).to_degrees();
         assert!(r_error < 0.1, "rotation error {r_error}° exceeds 0.1°");
     }
 
@@ -2527,7 +2504,7 @@ mod tests {
         let config = math_test_config();
         let mut estimator = BoardEstimator::new(Arc::clone(&config));
         let intrinsics = test_intrinsics();
-        let pose = Pose::new(Matrix3::identity(), Vector3::new(0.0, 0.0, 1.0));
+        let pose = Pose::new(Mat3::identity(), vec3(0.0, 0.0, 1.0));
         let (mut batch, n) = build_synthetic_batch(&config.obj_points, &pose, &intrinsics);
         let v = batch.partition(n);
 
@@ -2536,7 +2513,7 @@ mod tests {
             .unwrap();
         for i in 0..6 {
             assert!(
-                result.covariance[(i, i)] > 0.0,
+                result.covariance.get(i, i) > 0.0,
                 "covariance diagonal [{i},{i}] must be positive"
             );
         }
@@ -2574,7 +2551,7 @@ mod tests {
         let config = math_test_config();
         let mut estimator = BoardEstimator::new(Arc::clone(&config));
         let intrinsics = test_intrinsics();
-        let true_pose = Pose::new(Matrix3::identity(), Vector3::new(0.05, -0.03, 1.5));
+        let true_pose = Pose::new(Mat3::identity(), vec3(0.05, -0.03, 1.5));
         let (mut batch, n) = build_synthetic_batch(&config.obj_points, &true_pose, &intrinsics);
 
         let outlier_tag = 0usize;
@@ -2611,7 +2588,7 @@ mod tests {
         let config = math_test_config();
         let mut estimator = BoardEstimator::new(Arc::clone(&config));
         let intrinsics = test_intrinsics();
-        let pose = Pose::new(Matrix3::identity(), Vector3::new(0.0, 0.0, 1.5));
+        let pose = Pose::new(Mat3::identity(), vec3(0.0, 0.0, 1.5));
         let (mut batch, n) = build_synthetic_batch(&config.obj_points, &pose, &intrinsics);
         let v = batch.partition(n);
 
@@ -2638,7 +2615,7 @@ mod tests {
         let config = math_test_config();
         let mut estimator = BoardEstimator::new(Arc::clone(&config));
         let intrinsics = test_intrinsics();
-        let true_pose = Pose::new(Matrix3::identity(), Vector3::new(0.0, 0.0, 1.5));
+        let true_pose = Pose::new(Mat3::identity(), vec3(0.0, 0.0, 1.5));
         let (mut batch, n) = build_synthetic_batch(&config.obj_points, &true_pose, &intrinsics);
 
         // Inject two comparable +20 px outliers on two different tags.
@@ -2763,20 +2740,20 @@ mod tests {
         obj_points: &[Option<[[f64; 3]; 4]>],
         pose: &Pose,
         intrinsics: &CameraIntrinsics,
-    ) -> (Vec<Point2f>, Vec<[f64; 3]>, Vec<Matrix2<f64>>) {
+    ) -> (Vec<Point2f>, Vec<[f64; 3]>, Vec<Mat2<f64>>) {
         let mut img = Vec::with_capacity(16);
         let mut obj = Vec::with_capacity(16);
         let mut info = Vec::with_capacity(16);
         for opt in obj_points.iter().take(4) {
             let corners = opt.expect("first 4 tags must exist");
             for c in &corners {
-                let proj = pose.project(&Vector3::new(c[0], c[1], c[2]), intrinsics);
+                let proj = pose.project(&vec3(c[0], c[1], c[2]), intrinsics);
                 img.push(Point2f {
                     x: proj[0] as f32,
                     y: proj[1] as f32,
                 });
                 obj.push(*c);
-                info.push(Matrix2::identity());
+                info.push(Mat2::identity());
             }
         }
         (img, obj, info)
@@ -2788,7 +2765,7 @@ mod tests {
         // pose within a sub-degree / sub-cm tolerance (RANSAC inner threshold).
         let config = math_test_config();
         let intrinsics = test_intrinsics();
-        let true_pose = Pose::new(Matrix3::identity(), Vector3::new(0.0, 0.0, 1.0));
+        let true_pose = Pose::new(Mat3::identity(), vec3(0.0, 0.0, 1.0));
         let (img, obj, info) = build_four_tag_corr(&config.obj_points, &true_pose, &intrinsics);
         let corr = PointCorrespondences {
             image_points: &img,
@@ -2806,7 +2783,7 @@ mod tests {
         );
         let q_true = true_pose.quaternion();
         let q_est = seed.quaternion();
-        let r_err = q_true.angle_to(&q_est).to_degrees();
+        let r_err = quat_angle_to(&q_true, &q_est).to_degrees();
         assert!(
             r_err < 0.5,
             "rotation error {r_err}° exceeds 0.5° on noise-free input"
@@ -2819,8 +2796,8 @@ mod tests {
         // must pick the correct Necker branch per tag.
         let config = math_test_config();
         let intrinsics = test_intrinsics();
-        let rot = UnitQuaternion::from_axis_angle(&Vector3::x_axis(), 20f64.to_radians());
-        let true_pose = Pose::from_quaternion(&rot, Vector3::new(0.05, -0.02, 1.5));
+        let rot = rotation_from_axis_angle(vec3(1.0, 0.0, 0.0), 20f64.to_radians());
+        let true_pose = Pose::new(rot, vec3(0.05, -0.02, 1.5));
         let (img, obj, info) = build_four_tag_corr(&config.obj_points, &true_pose, &intrinsics);
         let corr = PointCorrespondences {
             image_points: &img,
@@ -2838,7 +2815,7 @@ mod tests {
         );
         let q_true = true_pose.quaternion();
         let q_est = seed.quaternion();
-        let r_err = q_true.angle_to(&q_est).to_degrees();
+        let r_err = quat_angle_to(&q_true, &q_est).to_degrees();
         assert!(
             r_err < 1.0,
             "rotation error {r_err}° exceeds 1° on oblique input — likely wrong Necker branch"
@@ -2852,7 +2829,7 @@ mod tests {
         // that LO inner-loop GN can polish to the AW-LM basin.
         let config = math_test_config();
         let intrinsics = test_intrinsics();
-        let true_pose = Pose::new(Matrix3::identity(), Vector3::new(0.02, -0.01, 1.2));
+        let true_pose = Pose::new(Mat3::identity(), vec3(0.02, -0.01, 1.2));
         let (mut img, obj, info) = build_four_tag_corr(&config.obj_points, &true_pose, &intrinsics);
 
         // Deterministic XOR-shift pseudo-noise (~0.5 px stddev).
@@ -2893,7 +2870,7 @@ mod tests {
         // path — the only candidate pool — so the LO inner loop has a
         // sub-degree starting point.
         let intrinsics = test_intrinsics();
-        let true_pose = Pose::new(Matrix3::identity(), Vector3::new(0.0, 0.0, 1.0));
+        let true_pose = Pose::new(Mat3::identity(), vec3(0.0, 0.0, 1.0));
         let obj_pts: [[f64; 3]; 4] = [
             [-0.05, -0.05, 0.0],
             [0.05, -0.05, 0.0],
@@ -2903,14 +2880,14 @@ mod tests {
         let img_pts: Vec<Point2f> = obj_pts
             .iter()
             .map(|p| {
-                let proj = true_pose.project(&Vector3::new(p[0], p[1], p[2]), &intrinsics);
+                let proj = true_pose.project(&vec3(p[0], p[1], p[2]), &intrinsics);
                 Point2f {
                     x: proj[0] as f32,
                     y: proj[1] as f32,
                 }
             })
             .collect();
-        let info: Vec<Matrix2<f64>> = (0..4).map(|_| Matrix2::identity()).collect();
+        let info: Vec<Mat2<f64>> = (0..4).map(|_| Mat2::identity()).collect();
         let corr = PointCorrespondences {
             image_points: &img_pts,
             object_points: &obj_pts,

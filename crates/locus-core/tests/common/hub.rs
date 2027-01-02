@@ -2,11 +2,22 @@
 //! Shared hub dataset infrastructure reused by multiple regression test files.
 
 use super::DetectOptions;
+use helicoid::Quat;
+use helicoid_linalg::Vector;
 use locus_core::{
     CameraIntrinsics, Detector, DetectorConfig, ImageView, Pose, TagFamily,
     config::{CornerRefinementMode, QuadExtractionMode},
 };
-use nalgebra::{UnitQuaternion, Vector3};
+
+fn quat_angle_to(q1: &Quat<f64>, q2: &Quat<f64>) -> f64 {
+    let dot = (q1.w * q2.w + q1.x * q2.x + q1.y * q2.y + q1.z * q2.z)
+        .abs()
+        .min(1.0);
+    let cx = q1.w * q2.x - q1.x * q2.w - q1.y * q2.z + q1.z * q2.y;
+    let cy = q1.w * q2.y + q1.x * q2.z - q1.y * q2.w - q1.z * q2.x;
+    let cz = q1.w * q2.z - q1.x * q2.y + q1.y * q2.x - q1.z * q2.w;
+    2.0 * (cx * cx + cy * cy + cz * cz).sqrt().atan2(dot)
+}
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -277,23 +288,23 @@ impl RegressionHarness {
 
                         let det_pose_data = detections.poses[i].data;
                         if det_pose_data[2] > 0.0 {
-                            let det_t = Vector3::new(
+                            let det_t = Vector([
                                 f64::from(det_pose_data[0]),
                                 f64::from(det_pose_data[1]),
                                 f64::from(det_pose_data[2]),
-                            );
-                            let det_q = UnitQuaternion::from_quaternion(nalgebra::Quaternion::new(
+                            ]);
+                            let det_q = Quat::from_wxyz_normalized(
                                 f64::from(det_pose_data[3]),
                                 f64::from(det_pose_data[4]),
                                 f64::from(det_pose_data[5]),
                                 f64::from(det_pose_data[6]),
-                            ));
+                            );
 
                             if let (Some(gt_pose), Some(intr), Some(size)) =
                                 (gt.poses.get(&det_id), intrinsics, tag_size)
                             {
                                 let q_gt = gt_pose.quaternion();
-                                let r_err = det_q.angle_to(&q_gt);
+                                let r_err = quat_angle_to(&det_q, &q_gt);
                                 let t_err = (det_t - gt_pose.translation()).norm();
 
                                 image_translation_error_sum += t_err;
@@ -305,10 +316,10 @@ impl RegressionHarness {
 
                                 let h = size * 0.5;
                                 let model_corners = [
-                                    Vector3::new(-h, -h, 0.0),
-                                    Vector3::new(h, -h, 0.0),
-                                    Vector3::new(h, h, 0.0),
-                                    Vector3::new(-h, h, 0.0),
+                                    Vector([-h, -h, 0.0]),
+                                    Vector([h, -h, 0.0]),
+                                    Vector([h, h, 0.0]),
+                                    Vector([-h, h, 0.0]),
                                 ];
 
                                 let est_pose = Pose::from_quaternion(&det_q, det_t);
@@ -651,18 +662,18 @@ impl HubProvider {
                 gt.tag_size = Some(size_mm / 1000.0);
             }
 
-            let rotation = UnitQuaternion::from_quaternion(nalgebra::Quaternion::new(
+            let rotation = Quat::from_wxyz_normalized(
                 entry.rotation_quaternion[0],
                 entry.rotation_quaternion[1],
                 entry.rotation_quaternion[2],
                 entry.rotation_quaternion[3],
-            ));
+            );
 
             gt.poses.insert(
                 entry.tag_id,
                 Pose::from_quaternion(
                     &rotation,
-                    Vector3::new(entry.position[0], entry.position[1], entry.position[2]),
+                    Vector([entry.position[0], entry.position[1], entry.position[2]]),
                 ),
             );
         }

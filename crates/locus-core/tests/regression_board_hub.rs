@@ -15,11 +15,22 @@
 )]
 //! Regression tests for board-level pose estimation using hub datasets.
 
+use helicoid::Quat;
+use helicoid_linalg::Vector;
 use locus_core::{
     CameraIntrinsics, Detector, DetectorConfig, TagFamily,
     board::{AprilGridTopology, BoardEstimator, CharucoTopology},
 };
-use nalgebra::{UnitQuaternion, Vector3};
+
+fn quat_angle_to(q1: &Quat<f64>, q2: &Quat<f64>) -> f64 {
+    let dot = (q1.w * q2.w + q1.x * q2.x + q1.y * q2.y + q1.z * q2.z)
+        .abs()
+        .min(1.0);
+    let cx = q1.w * q2.x - q1.x * q2.w - q1.y * q2.z + q1.z * q2.y;
+    let cy = q1.w * q2.y + q1.x * q2.z - q1.y * q2.w - q1.z * q2.x;
+    let cz = q1.w * q2.z - q1.x * q2.y + q1.y * q2.x - q1.z * q2.w;
+    2.0 * (cx * cx + cy * cy + cz * cz).sqrt().atan2(dot)
+}
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -471,20 +482,20 @@ impl BoardRegressionHarness {
                 if let Some(est) = board_pose {
                     frames_with_board += 1;
 
-                    let gt_q = UnitQuaternion::from_quaternion(nalgebra::Quaternion::new(
+                    let gt_q = Quat::from_wxyz_normalized(
                         entry.board_pose.rotation_quaternion[0],
                         entry.board_pose.rotation_quaternion[1],
                         entry.board_pose.rotation_quaternion[2],
                         entry.board_pose.rotation_quaternion[3],
-                    ));
-                    let gt_t = Vector3::new(
+                    );
+                    let gt_t = Vector([
                         entry.board_pose.translation[0],
                         entry.board_pose.translation[1],
                         entry.board_pose.translation[2],
-                    );
+                    ]);
 
                     t_errors.push((est.pose.translation() - gt_t).norm());
-                    r_errors.push(est.pose.quaternion().angle_to(&gt_q).to_degrees());
+                    r_errors.push(quat_angle_to(&est.pose.quaternion(), &gt_q).to_degrees());
 
                     // NaN-sentinel guard: a singular `JᵀWJ` makes
                     // `refine_aw_lm` emit a NaN-filled covariance.
@@ -492,18 +503,18 @@ impl BoardRegressionHarness {
                     // so an isfinite check is the only correct gate.
                     // Exclude such frames from std metrics but keep the
                     // pose in error metrics (it is still an estimate).
-                    let std_finite = (0..6).all(|i| est.covariance[(i, i)].is_finite());
+                    let std_finite = (0..6).all(|i| est.covariance.get(i, i).is_finite());
                     if std_finite {
                         t_stds.push(
-                            (est.covariance[(3, 3)].max(0.0)
-                                + est.covariance[(4, 4)].max(0.0)
-                                + est.covariance[(5, 5)].max(0.0))
+                            (est.covariance.get(3, 3).max(0.0)
+                                + est.covariance.get(4, 4).max(0.0)
+                                + est.covariance.get(5, 5).max(0.0))
                             .sqrt(),
                         );
                         r_stds.push(
-                            (est.covariance[(0, 0)].max(0.0)
-                                + est.covariance[(1, 1)].max(0.0)
-                                + est.covariance[(2, 2)].max(0.0))
+                            (est.covariance.get(0, 0).max(0.0)
+                                + est.covariance.get(1, 1).max(0.0)
+                                + est.covariance.get(2, 2).max(0.0))
                             .sqrt()
                             .to_degrees(),
                         );
@@ -603,11 +614,11 @@ fn apply_oracle_corners(
 /// Board translation (m) and rotation (deg) errors of `pose` against the truth.
 fn frame_pose_errors(pose: &locus_core::pose::Pose, truth: &BoardPoseEntry) -> (f64, f64) {
     let [w, x, y, z] = truth.rotation_quaternion;
-    let gt_q = UnitQuaternion::from_quaternion(nalgebra::Quaternion::new(w, x, y, z));
-    let gt_t = Vector3::from(truth.translation);
+    let gt_q = Quat::from_wxyz_normalized(w, x, y, z);
+    let gt_t = Vector(truth.translation);
     (
         (pose.translation() - gt_t).norm(),
-        pose.quaternion().angle_to(&gt_q).to_degrees(),
+        quat_angle_to(&pose.quaternion(), &gt_q).to_degrees(),
     )
 }
 
@@ -1029,25 +1040,25 @@ mod tests {
             if let Some(pose) = &out_batch.board_pose {
                 let t = pose.pose.translation();
                 let q = pose.pose.quaternion();
-                let gt_t = nalgebra::Vector3::new(
+                let gt_t = Vector([
                     entry.board_pose.translation[0],
                     entry.board_pose.translation[1],
                     entry.board_pose.translation[2],
-                );
-                let gt_q = nalgebra::UnitQuaternion::from_quaternion(nalgebra::Quaternion::new(
+                ]);
+                let gt_q = Quat::from_wxyz_normalized(
                     entry.board_pose.rotation_quaternion[0],
                     entry.board_pose.rotation_quaternion[1],
                     entry.board_pose.rotation_quaternion[2],
                     entry.board_pose.rotation_quaternion[3],
-                ));
+                );
                 println!(
                     "  pose: t=({:.4},{:.4},{:.4}), gt_t=({:.4},{:.4},{:.4})",
-                    t[0], t[1], t[2], gt_t[0], gt_t[1], gt_t[2]
+                    t.0[0], t.0[1], t.0[2], gt_t.0[0], gt_t.0[1], gt_t.0[2]
                 );
                 println!(
                     "  t_err={:.5}m, r_err={:.4}deg",
                     (t - gt_t).norm(),
-                    q.angle_to(&gt_q).to_degrees()
+                    quat_angle_to(&q, &gt_q).to_degrees()
                 );
             } else {
                 println!("  pose: NONE");
@@ -1144,38 +1155,38 @@ mod tests {
             if let Some(ref est) = out_batch.board_pose {
                 frames_with_board += 1;
 
-                let gt_q = UnitQuaternion::from_quaternion(nalgebra::Quaternion::new(
+                let gt_q = Quat::from_wxyz_normalized(
                     entry.board_pose.rotation_quaternion[0],
                     entry.board_pose.rotation_quaternion[1],
                     entry.board_pose.rotation_quaternion[2],
                     entry.board_pose.rotation_quaternion[3],
-                ));
-                let gt_t = Vector3::new(
+                );
+                let gt_t = Vector([
                     entry.board_pose.translation[0],
                     entry.board_pose.translation[1],
                     entry.board_pose.translation[2],
-                );
+                ]);
 
                 t_errors.push((est.pose.translation() - gt_t).norm());
-                r_errors.push(est.pose.quaternion().angle_to(&gt_q).to_degrees());
+                r_errors.push(quat_angle_to(&est.pose.quaternion(), &gt_q).to_degrees());
 
                 // NaN-sentinel guard (see charuco run for rationale):
                 // `f64::NAN.max(0.0) == 0` silently coerces NaN cov to 0;
                 // the explicit isfinite check excludes singular-Hessian
                 // frames from std metrics without poisoning the pose
                 // error statistics.
-                let std_finite = (0..6).all(|i| est.covariance[(i, i)].is_finite());
+                let std_finite = (0..6).all(|i| est.covariance.get(i, i).is_finite());
                 if std_finite {
                     t_stds.push(
-                        (est.covariance[(3, 3)].max(0.0)
-                            + est.covariance[(4, 4)].max(0.0)
-                            + est.covariance[(5, 5)].max(0.0))
+                        (est.covariance.get(3, 3).max(0.0)
+                            + est.covariance.get(4, 4).max(0.0)
+                            + est.covariance.get(5, 5).max(0.0))
                         .sqrt(),
                     );
                     r_stds.push(
-                        (est.covariance[(0, 0)].max(0.0)
-                            + est.covariance[(1, 1)].max(0.0)
-                            + est.covariance[(2, 2)].max(0.0))
+                        (est.covariance.get(0, 0).max(0.0)
+                            + est.covariance.get(1, 1).max(0.0)
+                            + est.covariance.get(2, 2).max(0.0))
                         .sqrt()
                         .to_degrees(),
                     );

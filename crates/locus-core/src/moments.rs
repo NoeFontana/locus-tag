@@ -3,7 +3,10 @@
 //!
 //! Shared by the EdLines line fitter and the distortion-aware edge fit of quad extraction.
 
-use nalgebra::{Matrix2, Vector2};
+#[cfg(any(test, feature = "non_rectified"))]
+use crate::linalg::normalize2;
+use crate::linalg::{mat2, vec2};
+use helicoid_linalg::{Mat2, Vec2};
 
 /// Accumulator for gradient-weighted spatial moments of an edge.
 ///
@@ -47,14 +50,11 @@ impl MomentAccumulator {
 
     /// Compute the gradient-weighted centroid (cx, cy).
     #[must_use]
-    pub fn centroid(&self) -> Option<Vector2<f64>> {
+    pub fn centroid(&self) -> Option<Vec2<f64>> {
         if self.sum_w < 1e-9 {
             None
         } else {
-            Some(Vector2::new(
-                self.sum_wx / self.sum_w,
-                self.sum_wy / self.sum_w,
-            ))
+            Some(vec2(self.sum_wx / self.sum_w, self.sum_wy / self.sum_w))
         }
     }
 
@@ -64,15 +64,15 @@ impl MomentAccumulator {
         clippy::similar_names,
         reason = "s_xx/s_yy/s_xy match the covariance-component math notation"
     )]
-    pub fn covariance(&self) -> Option<Matrix2<f64>> {
+    pub fn covariance(&self) -> Option<Mat2<f64>> {
         let c = self.centroid()?;
         let s_w = self.sum_w;
 
-        let s_xx = (self.sum_wxx / s_w) - (c.x * c.x);
-        let s_yy = (self.sum_wyy / s_w) - (c.y * c.y);
-        let s_xy = (self.sum_wxy / s_w) - (c.x * c.y);
+        let s_xx = (self.sum_wxx / s_w) - (c.0[0] * c.0[0]);
+        let s_yy = (self.sum_wyy / s_w) - (c.0[1] * c.0[1]);
+        let s_xy = (self.sum_wxy / s_w) - (c.0[0] * c.0[1]);
 
-        Some(Matrix2::new(s_xx, s_xy, s_xy, s_yy))
+        Some(mat2(s_xx, s_xy, s_xy, s_yy))
     }
 }
 
@@ -82,7 +82,7 @@ impl MomentAccumulator {
 /// (the direction of least spread).
 #[cfg(any(test, feature = "non_rectified"))]
 #[must_use]
-pub fn min_eigenvector_2x2_symmetric(a: f64, b: f64, c: f64) -> Vector2<f64> {
+pub fn min_eigenvector_2x2_symmetric(a: f64, b: f64, c: f64) -> Vec2<f64> {
     let trace = a + c;
     let det = a * c - b * b;
 
@@ -90,11 +90,11 @@ pub fn min_eigenvector_2x2_symmetric(a: f64, b: f64, c: f64) -> Vector2<f64> {
     let l_min = (trace - disc) / 2.0;
 
     if b.abs() > 1e-9 {
-        Vector2::new(b, l_min - a).normalize()
+        normalize2(vec2(b, l_min - a))
     } else if a < c {
-        Vector2::new(1.0, 0.0)
+        vec2(1.0, 0.0)
     } else {
-        Vector2::new(0.0, 1.0)
+        vec2(0.0, 1.0)
     }
 }
 
@@ -111,16 +111,16 @@ mod tests {
         acc.add(1.0, 10.0, 1.0);
         acc.add(2.0, 10.0, 1.0);
 
-        let centroid = acc.centroid().unwrap_or_default();
-        assert!((centroid.x - 1.0).abs() < 1e-9);
-        assert!((centroid.y - 10.0).abs() < 1e-9);
+        let centroid = acc.centroid().unwrap_or(crate::linalg::vec2(0.0, 0.0));
+        assert!((centroid.0[0] - 1.0).abs() < 1e-9);
+        assert!((centroid.0[1] - 10.0).abs() < 1e-9);
 
-        let cov = acc.covariance().unwrap_or_default();
+        let cov = acc.covariance().unwrap_or(crate::linalg::zeros_mat());
         // sigma_xx = (0^2 + 1^2 + 2^2)/3 - 1^2 = 5/3 - 1 = 2/3
-        assert!((cov[(0, 0)] - 0.666_666_666).abs() < 1e-6);
-        assert!(cov[(0, 1)].abs() < 1e-9);
-        assert!(cov[(1, 0)].abs() < 1e-9);
-        assert!(cov[(1, 1)].abs() < 1e-9);
+        assert!((cov.get(0, 0) - 0.666_666_666).abs() < 1e-6);
+        assert!(cov.get(0, 1).abs() < 1e-9);
+        assert!(cov.get(1, 0).abs() < 1e-9);
+        assert!(cov.get(1, 1).abs() < 1e-9);
     }
 
     #[test]
@@ -134,19 +134,19 @@ mod tests {
     fn min_eigenvector_of_symmetric_2x2() {
         // [[1, 0], [0, 2]]: the smallest eigenvalue 1 has eigenvector (1, 0).
         let v = min_eigenvector_2x2_symmetric(1.0, 0.0, 2.0);
-        assert!((v.x - 1.0).abs() < 1e-9);
-        assert!(v.y.abs() < 1e-9);
+        assert!((v.0[0] - 1.0).abs() < 1e-9);
+        assert!(v.0[1].abs() < 1e-9);
 
         // [[2, 0], [0, 1]]: the smallest eigenvalue 1 has eigenvector (0, 1).
         let v = min_eigenvector_2x2_symmetric(2.0, 0.0, 1.0);
-        assert!(v.x.abs() < 1e-9);
-        assert!((v.y - 1.0).abs() < 1e-9);
+        assert!(v.0[0].abs() < 1e-9);
+        assert!((v.0[1] - 1.0).abs() < 1e-9);
 
         // [[2, 1], [1, 2]]: lambda_min = 1 with eigenvector normalize(1, -1).
         let v = min_eigenvector_2x2_symmetric(2.0, 1.0, 2.0);
         let inv_sqrt2 = std::f64::consts::FRAC_1_SQRT_2;
-        assert!((v.x.abs() - inv_sqrt2).abs() < 1e-5);
-        assert!((v.y.abs() - inv_sqrt2).abs() < 1e-5);
-        assert!((v.x + v.y).abs() < 1e-5);
+        assert!((v.0[0].abs() - inv_sqrt2).abs() < 1e-5);
+        assert!((v.0[1].abs() - inv_sqrt2).abs() < 1e-5);
+        assert!((v.0[0] + v.0[1]).abs() < 1e-5);
     }
 }

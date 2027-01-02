@@ -447,8 +447,10 @@ fn contract_phase_c_decode_batch_soa_active() {
     let h = Homography::from_pairs(&[[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]], &dst)
         .expect("non-degenerate");
     let mut h_data = [0.0f32; 9];
-    for (j, val) in h.h.iter().enumerate() {
-        h_data[j] = *val as f32;
+    for c in 0..3 {
+        for r in 0..3 {
+            h_data[c * 3 + r] = h.h.get(r, c) as f32;
+        }
     }
     batch.homographies[0] = Matrix3x3 {
         data: h_data,

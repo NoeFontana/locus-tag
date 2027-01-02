@@ -20,8 +20,6 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 
 [dependencies]
-nalgebra = { version = "0.35", default-features = false, features = ["std"] }
-# Lie groups (SE(3), SO(3), the Decoupled chart).
 helicoid = { version = "0.0.14", default-features = false }
 helicoid-linalg = { version = "0.0.14", default-features = false }
 rayon = "1.12"
@@ -313,7 +311,7 @@ required-features = ["bench-internals"]
 [features]
 default = ["profiles"]
 tracy = ["dep:tracing-tracy"]
-serde = ["dep:serde", "nalgebra/serde-serialize"]
+serde = ["dep:serde"]
 # JSON profile loading (`DetectorConfig::from_profile` / `from_profile_json`).
 # Default-on; disable only for exotic builds that cannot pull in serde_json.
 profiles = ["serde", "dep:serde_json"]

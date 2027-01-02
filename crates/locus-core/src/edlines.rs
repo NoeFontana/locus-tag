@@ -116,9 +116,9 @@ fn fit_line_weighted(points: &[(f64, f64)], weights: &[f64]) -> Option<Line> {
     let cov = acc.covariance()?;
     let centroid = acc.centroid()?;
 
-    let a = cov[(0, 0)];
-    let b = cov[(0, 1)];
-    let c = cov[(1, 1)];
+    let a = cov.get(0, 0);
+    let b = cov.get(0, 1);
+    let c = cov.get(1, 1);
 
     // Minimum-variance eigenvector = line normal.
     let trace = a + c;
@@ -139,13 +139,13 @@ fn fit_line_weighted(points: &[(f64, f64)], weights: &[f64]) -> Option<Line> {
         (0.0_f64, 1.0_f64)
     };
 
-    let d = -(nx * centroid.x + ny * centroid.y);
+    let d = -(nx * centroid.0[0] + ny * centroid.0[1]);
     Some(Line {
         nx,
         ny,
         d,
-        cx: centroid.x,
-        cy: centroid.y,
+        cx: centroid.0[0],
+        cy: centroid.0[1],
     })
 }
 

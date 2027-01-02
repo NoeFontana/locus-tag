@@ -66,7 +66,7 @@ fn bench_corner_covariance(bencher: divan::Bencher, &radius: &i32) {
         let mut acc = 0.0;
         for &center in &centers {
             let cov = bench_compute_corner_covariance(&img, center, ALPHA_MAX, SIGMA_N_SQ, radius);
-            acc += cov[(0, 0)] + cov[(0, 1)] + cov[(1, 1)];
+            acc += cov.get(0, 0) + cov.get(0, 1) + cov.get(1, 1);
         }
         black_box(acc)
     });
