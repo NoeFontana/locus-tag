@@ -6,7 +6,7 @@ name: Documentation
 # Versioning model (matches vernier `.github/workflows/docs.yml`):
 #   - push main          → `mike deploy main`, alias `latest`
 #   - push refs/tags/v*  → `mike deploy X.Y`, alias `stable`
-# `extra.version.default = stable` in mkdocs.yml redirects bare `/locus-tag/`
+# `extra.version.default = "stable"` in zensical.toml redirects bare `/locus-tag/`
 # to the stable channel. Pre-1.0 we treat every patch as a new "stable";
 # once the project hits 1.0 the stable-alias rule changes to update only
 # on minor releases (see docs/engineering/release-runbook.md §5).
@@ -31,11 +31,14 @@ concurrency:
 
 jobs:
   build:
-    name: mkdocs build
+    name: zensical build
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # git-revision-date-localized needs history to date the pages.
+          fetch-depth: 0
       - uses: ./.github/actions/setup-toolchain
         with:
           python-version: '3.12'
@@ -47,8 +50,11 @@ jobs:
       - name: Build extension
         run: uv run maturin develop --manifest-path crates/locus-py/Cargo.toml
 
-      - name: Build MkDocs (strict)
-        run: uv run mkdocs build --strict
+      - name: Check docs nav
+        run: uv run python tools/docs/check_nav.py
+
+      - name: Build Zensical (strict)
+        run: uv run zensical build --strict --clean
 
   spell:
     name: codespell
@@ -96,10 +102,10 @@ jobs:
           # itself, but unshallowing keeps the diff readable in the
           # workflow log.
           fetch-depth: 0
-      # `mike deploy` invokes `mkdocs build` internally, and the
+      # `mike deploy` invokes `zensical build` internally, and the
       # mkdocstrings plugin imports the `locus` Python module to
-      # extract API docstrings for reference/api.md. The `build` job
-      # above also `maturin develop`s the extension before `mkdocs
+      # extract API docstrings for reference/*.md. The `build` job
+      # above also `maturin develop`s the extension before `zensical
       # build` — this deploy job must mirror that setup, otherwise
       # mkdocstrings raises `ModuleNotFoundError: No module named
       # 'locus'` and the deploy aborts.

@@ -14,7 +14,11 @@ Start from a profile, edit one or two fields, and hand the result
 back to the detector — see the [Detection guide](../tutorials/guide.md)
 for the `DetectorConfig` API and what each profile runs.
 
---8<-- "README.md:performance-profiles"
+| `profile` | Best for | Notes |
+| :--- | :--- | :--- |
+| `"standard"` | General detection, real cameras | Default. Decode-first with a dark-border-ring check, 4-connectivity, fused and photometrically calibrated corners. |
+| `"grid"` | Calibration boards, low-contrast prints | `standard`'s pipeline with blob-shape gates kept, sharpening off and lower contrast gates. |
+| `"high_accuracy"` | Metrology, AV pose | EdLines quads and model-edge pose refinement for single-tag rotation tails. Needs camera intrinsics + `tag_size`. |
 
 ## Current results (2026-11-09)
 

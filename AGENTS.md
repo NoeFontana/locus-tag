@@ -17,7 +17,7 @@ just test-fast     # locus-core lib tests only (<2s)
 just schema-check  # verify committed profile schema matches code
 just audit         # cargo deny check
 just doc-rust      # RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
-just build-docs    # mkdocs build --strict
+just build-docs    # check_nav + zensical build --strict --clean
 just lint-docs     # codespell on docs/ (excluding engineering/ and changelogs/)
 just pre-pr        # lint + audit + test + schema-check + doc-rust + lint-docs
 ```
@@ -60,4 +60,4 @@ Always enforce [`docs/engineering/core.md`](docs/engineering/core.md) and [`docs
 ## Skills & finishing
 
 Project skills live in `.agents/skills/`: `testing`, `perf-benchmark`, `release`, and `dep-bump`.
-Before finishing, run `just pre-pr` (plus `just build-docs` when touching `docs/` or `mkdocs.yml`).
+Before finishing, run `just pre-pr` (plus `just build-docs` when touching `docs/` or `zensical.toml`).

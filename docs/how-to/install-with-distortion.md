@@ -1,30 +1,28 @@
 # Install with distortion support
 
-The PyPI wheel (`pip install locus-tag`) is compiled **without** the `non_rectified` Cargo feature. It supports the ideal pinhole camera model only. To detect markers in imagery from unrectified cameras — i.e. cameras with significant lens distortion (Brown-Conrady polynomial, Kannala-Brandt equidistant fisheye) — you must build from source with the `non_rectified` feature enabled.
+The PyPI wheel (`pip install locus-tag`) is built without the `non_rectified` Cargo feature, so it only supports the ideal pinhole model. To detect markers in unrectified images (Brown–Conrady polynomial or Kannala–Brandt fisheye), build from source with `non_rectified` enabled.
 
 ## Prerequisites
 
-- A working **Rust toolchain** (stable). Install via [rustup](https://rustup.rs/).
-- A C compiler (for any transitive C dependencies of `numpy` / `pyo3`).
-- Python ≥ 3.11 with `pip` or `uv`.
+- Stable **Rust toolchain** ([rustup](https://rustup.rs/))
+- A C compiler (for native dependencies of `numpy` / `pyo3`)
+- Python 3.11+ with `pip` or `uv`
 
-## Install from source with the feature enabled
+## Build and install
 
-Pass `--features locus-py/non_rectified` to the maturin build backend via `MATURIN_PEP517_ARGS`:
+Pass `--features locus-py/non_rectified` through `MATURIN_PEP517_ARGS` and disable binary wheels:
 
 ```bash
 MATURIN_PEP517_ARGS="--features locus-py/non_rectified" \
     pip install --no-binary=locus-tag --force-reinstall locus-tag
 ```
 
-The equivalent `uv` invocation:
+With `uv`:
 
 ```bash
 MATURIN_PEP517_ARGS="--features locus-py/non_rectified" \
     uv pip install --no-binary=locus-tag --reinstall locus-tag
 ```
-
-`--no-binary=locus-tag` tells pip to ignore the prebuilt wheel on PyPI and install from the source distribution instead. `MATURIN_PEP517_ARGS` is then forwarded to `cargo build`.
 
 ## Verify
 
@@ -36,7 +34,7 @@ assert hasattr(locus.DistortionModel, "BrownConrady")
 assert hasattr(locus.DistortionModel, "KannalaBrandt")
 ```
 
-## Use
+## Usage
 
 ```python
 from locus import CameraIntrinsics, DistortionModel
@@ -62,25 +60,9 @@ fisheye = CameraIntrinsics(
 )
 ```
 
-## Error: `LocusFeatureError`
+## Handling `LocusFeatureError`
 
-Using a distortion model on the lean (PyPI) wheel raises `LocusFeatureError` with the install recipe above:
-
-```python
->>> import locus
->>> locus.DistortionModel.BrownConrady
-Traceback (most recent call last):
-  ...
-locus.LocusFeatureError: DistortionModel.BrownConrady is unavailable.
-
-Distortion models require the `non_rectified` Cargo feature, which is not
-compiled into this wheel. Reinstall from source:
-    MATURIN_PEP517_ARGS="--features locus-py/non_rectified" \
-        pip install --no-binary=locus-tag --force-reinstall locus-tag
-...
-```
-
-Catch it programmatically with `locus.LocusFeatureError`:
+Accessing `BrownConrady` or `KannalaBrandt` on the default PyPI wheel raises `LocusFeatureError` with the reinstall command:
 
 ```python
 import locus
@@ -88,9 +70,9 @@ import locus
 try:
     model = locus.DistortionModel.BrownConrady
 except locus.LocusFeatureError:
-    model = locus.DistortionModel.Pinhole  # fall back to rectified input
+    model = locus.DistortionModel.Pinhole
 ```
 
-## Why isn't this a separate PyPI wheel?
+## Why not a separate PyPI package?
 
-Two wheels (`locus-tag`, `locus-tag-unrectified`) would both ship a `locus.abi3.so` native extension and mechanically overwrite each other on `pip install`. The sdist-with-feature path keeps the PyPI surface clean while letting downstream robotics and AV users opt in to distortion at build time.
+Both packages would ship the same `locus.abi3.so` extension module and overwrite each other on install. Building the sdist with a Cargo feature avoids that conflict while keeping the default wheel small.

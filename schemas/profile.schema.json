@@ -49,6 +49,7 @@
     },
     "DecoderConfig": {
       "additionalProperties": false,
+      "description": "Decoding, border verification, and corner refinement settings.",
       "properties": {
         "corner_subpix": {
           "default": true,
@@ -109,6 +110,7 @@
     },
     "PoseConfig": {
       "additionalProperties": false,
+      "description": "6-DOF pose refinement and outlier-rejection settings.",
       "properties": {
         "huber_delta_px": {
           "default": 1.5,
@@ -165,6 +167,7 @@
     },
     "QuadConfig": {
       "additionalProperties": false,
+      "description": "Candidate quad extraction and geometric filtering settings.",
       "properties": {
         "edlines_imbalance_gate": {
           "enum": [
@@ -269,6 +272,7 @@
     },
     "SegmentationConfig": {
       "additionalProperties": false,
+      "description": "Connected-component segmentation settings.",
       "properties": {
         "connectivity": {
           "enum": [
@@ -284,6 +288,7 @@
     },
     "ThresholdConfig": {
       "additionalProperties": false,
+      "description": "Adaptive thresholding and sharpening settings.",
       "properties": {
         "enable_sharpening": {
           "default": true,
@@ -339,7 +344,7 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "Nested detector configuration.\n\nThe three shipped profiles live in ``crates/locus-core/profiles/*.json``\nand are embedded into the Rust crate at compile time; the wheel reads\nthe exact same bytes through the FFI. Those JSON profiles are\nauthoritative. Load via :meth:`from_profile` for a shipped profile or\n:meth:`from_profile_json` for a user-supplied JSON string.",
+  "description": "Nested detector configuration.\n\nThe three shipped profiles live in `crates/locus-core/profiles/*.json` and\nare embedded into the Rust crate at compile time; Python reads the same\nbytes through FFI. Load via [from_profile][locus.DetectorConfig.from_profile]\nor [from_profile_json][locus.DetectorConfig.from_profile_json].",
   "properties": {
     "decoder": {
       "$ref": "#/$defs/DecoderConfig"

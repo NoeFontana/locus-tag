@@ -99,12 +99,13 @@ audit:
 doc-rust:
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
 
-# Build the MkDocs site into site/ (strict — mirrors CI).
+# Build the Zensical site into site/ (strict — mirrors CI).
 build-docs:
-    uv run --group docs mkdocs build --strict
+    uv run python tools/docs/check_nav.py
+    uv run --group docs zensical build --strict --clean
 
 serve-docs:
-    uv run --group docs mkdocs serve
+    uv run --group docs zensical serve
 
 # Spell-check user-facing docs (excludes engineering/ and changelogs/).
 lint-docs:

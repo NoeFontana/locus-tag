@@ -1,12 +1,12 @@
 """Nested DetectorConfig schema and JSON profile loader.
 
-The JSON profiles shipped inside ``locus-core``
-(``crates/locus-core/profiles/*.json``) are the authoritative detector
+The JSON profiles shipped inside `locus-core`
+(`crates/locus-core/profiles/*.json`) are the authoritative detector
 configuration; this module is the Python reader and writer of that format.
 The schema mirrors the profiles' grouping; Rust deserializes the same files
-(via ``include_str!``) into its flat ``DetectorConfig``, and Python reads the
-exact embedded bytes through the ``_shipped_profile_json`` FFI hook. The field
-defaults equal Rust's ``DetectorConfig::default()`` (the ``standard`` profile),
+(via `include_str!`) into its flat `DetectorConfig`, and Python reads the
+exact embedded bytes through the `_shipped_profile_json` FFI hook. The field
+defaults equal Rust's `DetectorConfig::default()` (the `standard` profile),
 so a key omitted from a custom profile takes the same value on both sides.
 """
 
@@ -141,21 +141,28 @@ else:
 
 
 class ThresholdConfig(BaseModel):
+    """Adaptive thresholding and sharpening settings."""
+
     model_config = ConfigDict(extra="forbid", arbitrary_types_allowed=True)
 
     tile_size: int = Field(default=8, ge=2, le=64)
+    """Tile size in pixels for `TileMidExtreme` thresholding."""
     enable_sharpening: bool = True
-    #: How the per-pixel foreground threshold that feeds segmentation is built.
-    #: ``TileMidExtreme`` is the shipped behaviour of every profile; ``LocalMean``
-    #: is opt-in and changes detector output on every frame.
+    """Apply image sharpening prior to thresholding."""
     mode: _ThresholdModeField = Field(default_factory=lambda: ThresholdMode.TileMidExtreme)
-    #: Window radius (px) of the local-mean thresholder; ``LocalMean`` mode only.
+    """Foreground thresholding mode.
+
+    `TileMidExtreme` is used by every shipped profile; `LocalMean` is opt-in
+    and changes detector output on every frame.
+    """
     local_mean_radius: int = Field(default=7, ge=1, le=127)
-    #: Noise-calibrated offset ``k`` of the local-mean thresholder: ``LocalMean``
-    #: subtracts ``clamp(round(k * sigma_n), 2, 20)`` grey levels from the local mean,
-    #: with ``sigma_n`` the frame's estimated sensor noise, so a flat background pixel
-    #: turns foreground with probability ~ Phi(-k). ``LocalMean`` mode only.
+    """Window radius (px) for the `LocalMean` thresholder."""
     noise_k: float = Field(default=4.0, gt=0.0, allow_inf_nan=False)
+    """Noise-calibrated offset `k` for `LocalMean` thresholding.
+
+    Subtracts `clamp(round(k * sigma_n), 2, 20)` gray levels from the local
+    mean, where `sigma_n` is the estimated frame sensor noise.
+    """
 
 
 class AdaptivePpbConfig(BaseModel):
@@ -199,6 +206,8 @@ QuadExtractionPolicy: TypeAlias = Literal["Static"] | _AdaptivePpbPolicy
 
 
 class QuadConfig(BaseModel):
+    """Candidate quad extraction and geometric filtering settings."""
+
     model_config = ConfigDict(extra="forbid", arbitrary_types_allowed=True)
 
     min_area: int = Field(default=36, ge=1)
@@ -212,12 +221,13 @@ class QuadConfig(BaseModel):
     max_elongation: float = Field(default=0.0, ge=0.0)
     min_density: float = Field(default=0.0, ge=0.0, le=1.0)
     split_fused: bool = False
-    """Split components whose outline did not decode, or that traced no quad, at the necks a
-    2 x 2 erosion opens, and offer the pieces as candidates. Ink spread and blur join
-    markers that touch at their corners (Kalibr's AprilGrid connectors) into one component.
-    Off by default because it costs time on frames with large undecoded components, textured
-    backgrounds included; ``grid`` turns it on. Inert under a declared lens model and whenever
-    the extraction policy may route to EdLines."""
+    """Split components that failed to decode at necks opened by a 2x2 erosion.
+
+    Helps separate markers joined at corners by ink spread or blur (such as
+    Kalibr AprilGrid connectors). Off by default due to cost on textured
+    backgrounds; `grid` enables it. Inert under a declared lens model and
+    whenever `extraction_policy` may route to `EdLines`.
+    """
     extraction_mode: _QuadExtractionField = Field(
         default_factory=lambda: QuadExtractionMode.ContourRdp
     )
@@ -225,9 +235,12 @@ class QuadConfig(BaseModel):
         default_factory=lambda: EdLinesImbalanceGatePolicy.Disabled
     )
     extraction_policy: QuadExtractionPolicy = "Static"
-    """``"Static"`` runs ``extraction_mode`` + ``decoder.refinement_mode`` on every candidate;
-    ``{"AdaptivePpb": {...}}`` routes each candidate by its pixels-per-bit estimate and
-    requires ``decoder.refinement_mode="None"`` (the routes carry their own refinement)."""
+    """Quad extraction routing policy.
+
+    `"Static"` runs `extraction_mode` + `decoder.refinement_mode` on every
+    candidate. `{"AdaptivePpb": {...}}` routes each candidate by pixels-per-bit
+    and requires `decoder.refinement_mode="None"`.
+    """
 
     @model_validator(mode="after")
     def _check_fill_ratio_ordering(self) -> QuadConfig:
@@ -240,6 +253,8 @@ class QuadConfig(BaseModel):
 
 
 class DecoderConfig(BaseModel):
+    """Decoding, border verification, and corner refinement settings."""
+
     model_config = ConfigDict(extra="forbid", arbitrary_types_allowed=True)
 
     min_contrast: float = Field(default=20.0, ge=0.0)
@@ -249,33 +264,35 @@ class DecoderConfig(BaseModel):
     max_hamming_error: int | None = Field(default=None, ge=0)
     """Maximum Hamming errors accepted during decoding.
 
-    ``None`` (the default) defers to each registered family's tightest
-    safe budget (16h5 = 0, 4x4_* = 1, 36h11 = 2, 6x6_250 = 2). An
-    explicit integer overrides every family uniformly.
+    `None` (default) defers to each registered family's tightest safe budget
+    (`16h5 = 0`, `4x4_* = 1`, `36h11 = 2`, `6x6_250 = 2`). An explicit integer
+    overrides every family uniformly.
     """
     max_border_error_rate: float | None = Field(default=None, ge=0.0, le=1.0)
-    """Largest fraction of the black border ring that may read bright for a decoded
-    candidate to be accepted. ``None`` (the default) gives each family the codeword's own
-    error density, ``max_hamming_error / bit_count``: one ring cell of 28 for tag36h11, none
-    for tag16h5. ``1.0`` disables the check (the ``high_accuracy`` profile)."""
+    """Largest fraction of the black border ring that may read bright.
+
+    `None` (default) uses each family's codeword error density
+    (`max_hamming_error / bit_count`). `1.0` disables the check (as in
+    `high_accuracy`).
+    """
     corner_subpix: bool = True
-    """Sub-pixel corner stage for every decoded marker, after ``refinement_mode``. Each
-    corner is the gradient-orthogonality junction (the ``cv::cornerSubPix`` model) fused
-    with the intersection of the marker's whole-edge lines; a corner whose seed is no
-    junction at all is first re-placed from its two edges. The corners are then calibrated
-    against the marker's own bit edges, which removes the tone-curve inset that every
-    gradient corner estimator has on gamma-encoded images. Windows and weights come from
-    the image; nothing is configured. Applies to undistorted cameras, and skips markers whose
-    black border is under ~3.3 px wide, one cell by default (their seed corners are kept)."""
+    """Run the post-decode sub-pixel corner stage on undistorted cameras.
+
+    Fuses gradient-orthogonality junctions with whole-edge line intersections,
+    repairs misplaced seed corners, and calibrates out photometric inset using
+    the marker's own bit edges. Skips markers with a border under ~3.3 px wide.
+    """
     marker_border_bits: int = Field(default=1, ge=1, le=3)
-    """Width of the printed black border, in bits (OpenCV's ``markerBorderBits``). The
-    detected quad is the border's outline, so a wider printed border than the decoded layout
-    samples the bits off-centre: Kalibr's AprilGrid prints tag36h11 with 2 border bits. Set it
-    to the printed width: the payload is then read on its true lattice, every border ring is
-    verified, and the corner and inset stages size their windows from the border."""
+    """Width of the printed black border in bits (OpenCV's `markerBorderBits`).
+
+    Set to `2` for Kalibr's AprilGrid so payloads are sampled on their true
+    lattice and border verification and corner windows match the print width.
+    """
 
 
 class PoseConfig(BaseModel):
+    """6-DOF pose refinement and outlier-rejection settings."""
+
     model_config = ConfigDict(extra="forbid", arbitrary_types_allowed=True)
 
     huber_delta_px: float = Field(default=1.5, ge=0.0)
@@ -285,49 +302,37 @@ class PoseConfig(BaseModel):
     pose_consistency_fpr: float = Field(default=0.0, ge=0.0, lt=1.0)
     """Target false-positive rate for the reprojection-consistency gate.
 
-    ``0.0`` (the default) disables the gate, preserving legacy behaviour.
-    Positive values are interpreted as a per-tag FPR from which a
-    chi-squared critical value is derived; rejected poses are surfaced as
-    ``Detection.pose = None``. Values >= 1.0 are rejected as degenerate.
+    `0.0` (default) disables the gate. Positive values derive a chi-squared
+    critical threshold; rejected poses are surfaced as `None`. Values `>= 1.0`
+    are rejected.
     """
     pose_consistency_gate_sigma_px: float = Field(default=1.0, gt=0.0)
-    """Pixel σ assumed by the χ² consistency gate's null distribution.
+    """Pixel sigma assumed by the chi-squared consistency gate's null distribution.
 
-    Independent of ``sigma_n_sq`` so the gate's calibration stays valid
-    even when the LM weights residuals with anisotropic structure-tensor
-    info matrices. Default ``1.0 px`` — tighter than ``sigma_n_sq``
-    (``≈ 4 px²``) so the gate catches sub-2-px false-positive residuals
-    that the looser LM noise model would let through.
+    Independent of `sigma_n_sq` so calibration stays valid when LM uses
+    anisotropic structure-tensor weights.
     """
     outlier_drop_d2_threshold: float = Field(default=0.0, ge=0.0)
     """Outlier-aware corner-drop trigger threshold (squared Mahalanobis).
 
-    After the weighted LM converges, if any corner's reprojection
-    ``d²_i = rᵢᵀ Σᵢ⁻¹ rᵢ`` exceeds this threshold *and* dominates the
-    second-worst corner by ≥ 2×, Phase D masks that corner (zeroes its
-    info matrix), re-runs the LM warm-started, and keeps the 3-corner
-    pose iff its aggregate d² over the **three kept corners** is strictly
-    lower than the 4-corner pose's aggregate d² over those same three
-    corners (self-rejection invariant).
-
-    ``0.0`` (the default) disables the mechanism, preserving byte-identity
-    for profiles that have not opted in. Recommended value: ``25.0``
-    (≈ 5σ², χ²(1; 1.5e-6)) — only fires on genuinely catastrophic
-    outliers driving the rotation p99 tail. ``high_accuracy`` opts in.
+    After weighted LM converges, if one corner's `d²` exceeds this threshold
+    and dominates the second-worst corner by at least 2x, that corner is masked
+    and LM re-runs warm-started. The 3-corner pose is kept only if its
+    aggregate `d²` over the three kept corners strictly improves. `0.0`
+    disables the check; `25.0` (~5 sigma) is recommended and enabled by
+    `high_accuracy`.
     """
     pose_edge_refinement_enabled: bool = Field(default=False)
-    """Enable the opt-in model-edge pose refinement stage (Accurate mode).
+    """Enable model-edge pose refinement against internal bit-grid edges.
 
-    After the corner-based pose, aligns the decoded tag's internal bit-grid
-    edges + border to the image and refines the pose against them (rotation
-    from ~40 distributed edges; translation re-anchored to the 4 corners),
-    substantially cutting rotation p99 while preserving translation. Requires
-    camera intrinsics + ``tag_size``. ``False`` (default) keeps detection
-    byte-identical for profiles that have not opted in.
+    Reduces rotation tail error while re-anchoring translation to the corners.
+    Requires camera intrinsics and `tag_size`. Disabled by default.
     """
 
 
 class SegmentationConfig(BaseModel):
+    """Connected-component segmentation settings."""
+
     model_config = ConfigDict(extra="forbid", arbitrary_types_allowed=True)
 
     connectivity: _SegConnField = Field(default_factory=lambda: SegmentationConnectivity.Four)
@@ -336,11 +341,10 @@ class SegmentationConfig(BaseModel):
 class DetectorConfig(BaseModel):
     """Nested detector configuration.
 
-    The three shipped profiles live in ``crates/locus-core/profiles/*.json``
-    and are embedded into the Rust crate at compile time; the wheel reads
-    the exact same bytes through the FFI. Those JSON profiles are
-    authoritative. Load via :meth:`from_profile` for a shipped profile or
-    :meth:`from_profile_json` for a user-supplied JSON string.
+    The three shipped profiles live in `crates/locus-core/profiles/*.json` and
+    are embedded into the Rust crate at compile time; Python reads the same
+    bytes through FFI. Load via [from_profile][locus.DetectorConfig.from_profile]
+    or [from_profile_json][locus.DetectorConfig.from_profile_json].
     """
 
     model_config = ConfigDict(extra="forbid", frozen=False, arbitrary_types_allowed=True)
@@ -392,9 +396,8 @@ class DetectorConfig(BaseModel):
     def from_profile(cls, name: ProfileName) -> DetectorConfig:
         """Load a shipped profile by name.
 
-        General-purpose profiles must stay on ``QuadExtractionPolicy::Static``.
-        Adaptive routing lives in explicit opt-in profiles
-        (currently only ``high_accuracy``).
+        General-purpose profiles stay on `QuadExtractionPolicy::Static`;
+        adaptive routing lives in opt-in profiles (currently `high_accuracy`).
         """
         if name not in SHIPPED_PROFILES:
             raise ValueError(

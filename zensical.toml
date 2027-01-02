@@ -1,0 +1,173 @@
+[project]
+site_name = "Locus"
+site_description = "High-performance fiducial marker detector."
+site_url = "https://noefontana.github.io/locus-tag/"
+repo_url = "https://github.com/NoeFontana/locus-tag"
+repo_name = "NoeFontana/locus-tag"
+
+watch = ["crates/locus-py/locus"]
+
+extra_javascript = [
+  "javascripts/mathjax.js",
+  "https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js",
+]
+
+nav = [
+  { "Home" = "index.md" },
+  { "Tutorials" = [{ "User guide" = "tutorials/guide.md" }] },
+  { "How-to guides" = [
+    { "Concurrent detection" = "how-to/concurrent_detection.md" },
+    { "Debug with Rerun" = "how-to/debug_with_rerun.md" },
+    { "Install with distortion support" = "how-to/install-with-distortion.md" },
+    { "Add a custom dictionary" = "how-to/add_dictionary.md" },
+  ] },
+  { "Reference" = [
+    { "Overview" = "reference/api.md" },
+    { "Detector" = "reference/detector.md" },
+    { "Configuration" = "reference/config.md" },
+    { "Results & Telemetry" = "reference/results.md" },
+    { "Boards" = "reference/boards.md" },
+    { "Camera & Enums" = "reference/geometry.md" },
+  ] },
+  { "Explanation" = [
+    { "System architecture" = "explanation/architecture.md" },
+    { "Detection pipeline" = "explanation/pipeline.md" },
+    { "Memory model" = "explanation/memory_model.md" },
+    { "Algorithms" = "explanation/algorithms.md" },
+    { "Coordinate conventions" = "explanation/coordinates.md" },
+    { "Performance" = "explanation/performance.md" },
+  ] },
+  { "Changelog" = [
+    { "Overview" = "changelogs/index.md" },
+    { "v0.11.2" = "changelogs/v0.11.2.md" },
+    { "v0.11.0" = "changelogs/v0.11.0.md" },
+    { "v0.10.0" = "changelogs/v0.10.0.md" },
+    { "v0.9.0" = "changelogs/v0.9.0.md" },
+    { "v0.8.0" = "changelogs/v0.8.0.md" },
+    { "v0.7.1" = "changelogs/v0.7.1.md" },
+    { "v0.7.0" = "changelogs/v0.7.0.md" },
+    { "v0.6.0" = "changelogs/v0.6.0.md" },
+    { "v0.5.0" = "changelogs/v0.5.0.md" },
+  ] },
+  { "Engineering (Internal)" = [
+    "engineering/core.md",
+    "engineering/workflow.md",
+    "engineering/release-runbook.md",
+    "engineering/detection-batch-contract.md",
+    "engineering/constraints.md",
+    "engineering/ffi_contracts.md",
+    "engineering/profiles.md",
+    "engineering/stratification.md",
+    "engineering/quality-gates.md",
+    "engineering/rust-style.md",
+    "engineering/python-style.md",
+    "engineering/general-style.md",
+    { "Lessons" = [
+      "engineering/lessons/README.md",
+      "engineering/lessons/recall-quad-icra.md",
+      "engineering/lessons/rotation-tail-and-edge-refinement.md",
+      "engineering/lessons/edlines-segmentation.md",
+      "engineering/lessons/pose-covariance.md",
+    ] },
+    { "Benchmarking" = [
+      "engineering/benchmarking.md",
+      "engineering/benchmarking/lessons.md",
+      "engineering/benchmarking/micro-benchmarking-guide.md",
+      "engineering/benchmarking/tune_and_compare.md",
+      "engineering/benchmarking/per_instance_comparison.md",
+      "engineering/benchmarking/render_tag_sota_20260713.md",
+      "engineering/benchmarking/liu4k_euroc_sota_20261001.md",
+      "engineering/benchmarking/euroc_sota_20261004.md",
+      "engineering/benchmarking/euroc_error_budget.md",
+      "engineering/benchmarking/sota_scoreboard_20261004.md",
+      "engineering/benchmarking/recall_autopsy_20261104.md",
+      "engineering/benchmarking/refine_variants_20260714.md",
+      "engineering/benchmarking/model_edge_refinement_20260715.md",
+    ] },
+    { "Historical" = [
+      "engineering/track2_precision_threshold.md",
+      "engineering/latency_audit_2160p_segmentation_addendum_2026-05-03.md",
+      "engineering/erf-simd-attempt-postmortem.md",
+    ] },
+  ] },
+  { "Migration" = [
+    { "Config refactor (0.5.0+)" = "migration/config-refactor.md" },
+  ] },
+]
+
+[project.theme]
+features = [
+  "navigation.tabs",
+  "navigation.sections",
+  "navigation.top",
+  "search.highlight",
+  "search.share",
+  "content.code.copy",
+  "content.code.annotate",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "deep orange"
+accent = "deep orange"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "deep orange"
+accent = "deep orange"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to light mode"
+
+# Built into Zensical: no packages to install.
+[project.plugins.social]
+
+[project.plugins.git-revision-date-localized]
+fallback_to_build_date = true
+strict = false
+
+[project.plugins.minify]
+minify_html = true
+
+[project.plugins.mkdocstrings.handlers.python]
+paths = ["crates/locus-py"]
+
+[project.plugins.mkdocstrings.handlers.python.options]
+docstring_style = "google"
+docstring_section_style = "list"
+merge_init_into_class = true
+separate_signature = true
+show_signature_annotations = true
+signature_crossrefs = true
+show_symbol_type_heading = true
+show_symbol_type_toc = true
+show_root_heading = true
+show_root_full_path = false
+show_source = true
+group_by_category = true
+show_category_heading = true
+members_order = "source"
+summary = true
+show_if_no_docstring = true
+inherited_members = false
+filters = ["!^_", "!^model_config$"]
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+md_in_html = {}
+"pymdownx.arithmatex" = { generic = true }
+"pymdownx.details" = {}
+"pymdownx.highlight" = { anchor_linenums = true, line_spans = "__span", pygments_lang_class = true }
+"pymdownx.inlinehilite" = {}
+"pymdownx.snippets" = {}
+"pymdownx.superfences" = { custom_fences = [{ name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" }] }
+"pymdownx.tabbed" = { alternate_style = true }
+
+# Versioned deployment via Zensical's fork of mike.
+[project.extra.version]
+provider = "mike"
+default = "stable"

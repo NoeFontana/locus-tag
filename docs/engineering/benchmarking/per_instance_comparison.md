@@ -15,12 +15,12 @@ The analysis layer is [polars](https://pola.rs); figures are matplotlib → SVG.
     `aruco` 4.10.0, aruco_nano `961b18b`) as published; this tool, like the
     [tuning harness](tune_and_compare.md), uses the unpinned `opencv-python-headless`
     wheel from the `bench` group. See
-    [Benchmarking](../engineering/benchmarking.md#comparative-tier-cargo-xtask-sota-published-comparisons).
+    [Benchmarking](../benchmarking.md#comparative-tier-cargo-xtask-sota-published-comparisons).
 
 ## Prerequisites
 
 - A `bench tune` output directory with `pareto/<library>.json` for locus,
-  opencv_aruco, and apriltag (see `how-to/tune_and_compare.md`).
+  opencv_aruco, and apriltag (see [tune_and_compare.md](tune_and_compare.md)).
 - Synced render-tag hub datasets under `tests/data/hub_cache/` (`cargo xtask data fetch hub`).
 - The `bench` dependency group: prefix commands with `uv run --group bench`.
 

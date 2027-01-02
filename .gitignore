@@ -16,3 +16,6 @@ tests/data
 
 # Extra per-worktree / profiling build directories (e.g. target-prof).
 target-*/
+
+# Zensical cache directory
+.cache/

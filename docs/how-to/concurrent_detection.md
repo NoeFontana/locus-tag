@@ -1,28 +1,29 @@
-# How to Run Concurrent Detection
+# Concurrent detection
 
-`Detector` supports two modes controlled by `max_concurrent_frames` at construction.
+Use `max_concurrent_frames` to control how many frames `detect_concurrent` runs in parallel via Rayon:
 
-Set it either as a constructor keyword, `locus.Detector(max_concurrent_frames=n)`, or with `locus.DetectorBuilder().with_max_concurrent_frames(n)`. Omitting it gives a single-frame pool.
-
-| `max_concurrent_frames` | Behaviour |
+| `max_concurrent_frames` | Behavior |
 | :--- | :--- |
-| `1` (default) | Sequential. `detect_concurrent` processes frames one at a time. |
-| `> 1` | Parallel. `detect_concurrent` processes up to N frames simultaneously via Rayon. |
+| `1` (default) | Sequential. `detect_concurrent` processes one frame at a time. |
+| `> 1` | Parallel. Up to `n` frame contexts run concurrently. |
 
-`threads` (intra-frame parallelism) and `max_concurrent_frames` (inter-frame parallelism) are independent — set both to match your workload.
+`threads` and `max_concurrent_frames` are independent:
 
-## Building a concurrent detector
+- `threads=0` (default) uses Rayon's global pool (`RAYON_NUM_THREADS` or core count).
+- `threads=n` (`n > 0`) builds one scoped `n`-thread Rayon pool at construction. For `detect_concurrent`, that pool bounds **both** frame-level fan-out and intra-frame work, so they cannot oversubscribe each other.
+
+## Build a concurrent detector
 
 ```python
 import locus
 
 detector = locus.Detector(
     families=[locus.TagFamily.AprilTag36h11],
-    threads=4,  # Rayon threads per frame
-    max_concurrent_frames=8,  # up to 8 frames in parallel
+    threads=4,
+    max_concurrent_frames=8,
 )
 
-# Equivalent, with the builder (build() returns a locus.Detector)
+# Equivalent builder form
 detector = (
     locus.DetectorBuilder()
     .with_family(locus.TagFamily.AprilTag36h11)
@@ -32,22 +33,10 @@ detector = (
 )
 ```
 
-## Single-frame detection (default)
+## Detect a batch of frames
 
 ```python
-import numpy as np
-
-frame = np.zeros((480, 640), dtype=np.uint8)
-result = detector.detect(frame)
-print(f"{len(result.ids)} tags")
-```
-
-Single-frame `detect` supports debug telemetry; `detect_concurrent` does not.
-
-## Batch detection
-
-```python
-frames: list[np.ndarray] = [...]  # list of (H, W) uint8 arrays
+frames = [...]  # list of (H, W) uint8 grayscale arrays
 
 results = detector.detect_concurrent(
     frames,
@@ -55,48 +44,43 @@ results = detector.detect_concurrent(
     tag_size=0.166,
 )
 
-for i, r in enumerate(results):
-    print(f"frame {i}: {len(r.ids)} tags")
+for i, batch in enumerate(results):
+    print(f"frame {i}: {len(batch.ids)} tags")
 ```
 
-The GIL is released for the entire Rayon section. Results are returned in the same order as `frames`.
+The GIL is released for the entire parallel section, and results come back in the same order as `frames`.
 
-**Limitations of `detect_concurrent`:**
+Limitations of `detect_concurrent`:
+
 - `rejected_corners` and `rejected_error_rates` are always empty.
-- Debug telemetry is not available. Use `detect(debug_telemetry=True)` for diagnostic work.
+- `debug_telemetry` is not supported; use single-frame `detect(img, debug_telemetry=True)` when debugging.
 
-## Thread-pool pattern (one detector per thread)
+## One detector per thread (streaming)
 
-For workloads where each thread processes a continuous stream (e.g. one camera per thread), create one `Detector` per thread and call `detect` on each frame:
+When each thread processes its own camera stream, keeping one `Detector` per thread avoids leasing from `detect_concurrent`'s pool:
 
 ```python
 import threading
 import locus
-
-
-def make_detector() -> locus.Detector:
-    return locus.DetectorBuilder().with_family(locus.TagFamily.AprilTag36h11).build()
-
 
 _local = threading.local()
 
 
 def detect_one(frame):
     if not hasattr(_local, "detector"):
-        _local.detector = make_detector()
+        _local.detector = locus.Detector(families=[locus.TagFamily.AprilTag36h11])
     return _local.detector.detect(frame)
 ```
 
-This avoids the overhead of `detect_concurrent`'s pool management for per-frame streaming workloads.
+## Sizing `max_concurrent_frames`
 
-## Choosing `max_concurrent_frames`
-
-A good starting point is the number of CPU cores, or the expected batch size if it is smaller:
+Start with your core count or your typical batch size, whichever is smaller:
 
 ```python
 import os
+import locus
 
-detector = locus.DetectorBuilder().with_max_concurrent_frames(os.cpu_count()).build()
+detector = locus.Detector(max_concurrent_frames=os.cpu_count() or 1)
 ```
 
-If more frames arrive simultaneously than the pool size, Locus allocates temporary overflow contexts (~200 KB each) rather than blocking. This is acceptable for burst traffic but suboptimal under sustained over-subscription.
+If more frames arrive at once than the pool holds, Locus allocates temporary overflow contexts (~200 KB each) instead of blocking. That handles short bursts well, though sustained oversubscription wastes allocations.
