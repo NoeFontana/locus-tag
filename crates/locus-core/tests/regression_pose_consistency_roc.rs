@@ -27,16 +27,16 @@
 //! `regression_distortion_hub` snapshots; adding them here would just
 //! duplicate that work without exercising the gate's noise model.
 
+use helicoid_linalg::{Mat2, Mat3, Matrix, Vec3, Vector};
 use locus_core::bench_api::{CameraIntrinsics, Pose, bench_pose_consistency_d2, estimate_tag_pose};
-use nalgebra::{Matrix2, Matrix3, Vector3};
 
-fn centered_tag_corners(tag_size: f64) -> [Vector3<f64>; 4] {
+fn centered_tag_corners(tag_size: f64) -> [Vec3<f64>; 4] {
     let h = tag_size * 0.5;
     [
-        Vector3::new(-h, -h, 0.0),
-        Vector3::new(h, -h, 0.0),
-        Vector3::new(h, h, 0.0),
-        Vector3::new(-h, h, 0.0),
+        Vector([-h, -h, 0.0]),
+        Vector([h, -h, 0.0]),
+        Vector([h, h, 0.0]),
+        Vector([-h, h, 0.0]),
     ]
 }
 use rand::{RngExt, SeedableRng};
@@ -67,11 +67,11 @@ struct SweepReport {
     rows: Vec<SweepRow>,
 }
 
-fn project(intrinsics: &CameraIntrinsics, pose: &Pose, p_world: &Vector3<f64>) -> [f64; 2] {
-    let p_cam = pose.rotation_matrix() * p_world + pose.translation();
+fn project(intrinsics: &CameraIntrinsics, pose: &Pose, p_world: &Vec3<f64>) -> [f64; 2] {
+    let p_cam = pose.rotation_matrix() * *p_world + pose.translation();
     [
-        intrinsics.fx * (p_cam.x / p_cam.z) + intrinsics.cx,
-        intrinsics.fy * (p_cam.y / p_cam.z) + intrinsics.cy,
+        intrinsics.fx * (p_cam.0[0] / p_cam.0[2]) + intrinsics.cx,
+        intrinsics.fy * (p_cam.0[1] / p_cam.0[2]) + intrinsics.cy,
     ]
 }
 
@@ -103,8 +103,8 @@ fn one_trial(
 
     // Isotropic information matrix matching the noise model.
     let inv_sigma2 = 1.0 / SIGMA_SQ;
-    let info = Matrix2::new(inv_sigma2, 0.0, 0.0, inv_sigma2);
-    let info_matrices: [Matrix2<f64>; 4] = [info; 4];
+    let info: Mat2<f64> = Matrix::from_cols([Vector([inv_sigma2, 0.0]), Vector([0.0, inv_sigma2])]);
+    let info_matrices: [Mat2<f64>; 4] = [info; 4];
 
     Some(
         FPR_SWEEP
@@ -142,8 +142,8 @@ fn pose_consistency_roc_sweep() {
     let tag_size = 0.16;
 
     // Fixed nominal pose: 0.5 m in front of the camera, slight rotation.
-    let rotation = Matrix3::identity();
-    let translation = Vector3::new(0.05, -0.03, 0.5);
+    let rotation = Mat3::identity();
+    let translation = Vector([0.05, -0.03, 0.5]);
     let pose = Pose::new(rotation, translation);
 
     let mut rng = ChaCha20Rng::seed_from_u64(0x00C0_FFEE_5EED_BABE);

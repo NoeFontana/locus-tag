@@ -33,12 +33,15 @@
 
 use crate::decoder::Homography;
 use crate::image::ImageView;
-use nalgebra::{SMatrix, SVector};
+use crate::linalg::{chol_solve_checked, zeros_vec};
+#[cfg(test)]
+use crate::linalg::{try_inverse_3x3, vec3};
+use helicoid_linalg::{Matrix, Vector};
 
 /// Model parameters: `δ`, `s − 1`, `ε` for sides 0–3, and the bow's constant and linear
 /// amplitudes for each measurement axis.
 const PARAMS: usize = 10;
-type Params = SVector<f64, PARAMS>;
+type Params = Vector<f64, PARAMS>;
 /// Indices of the bow parameters.
 const BOW_PARAMS: [usize; 4] = [6, 7, 8, 9];
 /// Critical value for adding the bow: the F(4, ∞) 99 % point is 3.32; the margin covers the
@@ -177,7 +180,7 @@ pub(crate) fn calibrate_marker_corners(
     ];
     let depth = |(u, v): (f64, f64)| {
         let (x, y) = (2.0 * u / n - 1.0, 2.0 * v / n - 1.0);
-        h.h[(2, 0)] * x + h.h[(2, 1)] * y + h.h[(2, 2)]
+        h.h.get(2, 0) * x + h.h.get(2, 1) * y + h.h.get(2, 2)
     };
     let convex = padded.iter().all(|&c| depth(c) > 0.0) || padded.iter().all(|&c| depth(c) < 0.0);
     let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
@@ -291,10 +294,10 @@ fn calibrate_with(
     }
     let meas = &meas[..count];
     let theta = select_fit(meas)?;
-    if (theta[1]).abs() > MAX_LAYOUT_SCALE_DEVIATION {
+    if (theta.0[1]).abs() > MAX_LAYOUT_SCALE_DEVIATION {
         return None;
     }
-    let insets = [theta[2], theta[3], theta[4], theta[5]];
+    let insets = [theta.0[2], theta.0[3], theta.0[4], theta.0[5]];
     if insets
         .iter()
         .any(|e| !e.is_finite() || e.abs() > MAX_INSET_PX)
@@ -453,16 +456,17 @@ fn solve(a: &[[f64; PARAMS]; PARAMS], b: &[f64; PARAMS], entries: usize) -> Opti
     fn cholesky_solve<const K: usize>(
         a: &[[f64; PARAMS]; PARAMS],
         b: &[f64; PARAMS],
-    ) -> Option<SVector<f64, K>> {
-        let m = SMatrix::<f64, K, K>::from_fn(|i, j| a[i.min(j)][i.max(j)]);
-        m.cholesky()
-            .map(|c| c.solve(&SVector::<f64, K>::from_column_slice(&b[..K])))
+    ) -> Option<Vector<f64, K>> {
+        let cols: [Vector<f64, K>; K] =
+            core::array::from_fn(|j| Vector(core::array::from_fn(|i| a[i.min(j)][i.max(j)])));
+        let m = Matrix::from_cols(cols);
+        let rhs = Vector(core::array::from_fn(|i| b[i]));
+        chol_solve_checked(&m, rhs)
     }
-    let mut theta = Params::zeros();
+    let mut theta = zeros_vec();
     if entries == PLAIN_ENTRIES {
-        theta
-            .fixed_rows_mut::<{ BOW_PARAMS[0] }>(0)
-            .copy_from(&cholesky_solve::<{ BOW_PARAMS[0] }>(a, b)?);
+        let sol = cholesky_solve::<{ BOW_PARAMS[0] }>(a, b)?;
+        theta.0[..BOW_PARAMS[0]].copy_from_slice(&sol.0);
     } else {
         theta = cholesky_solve::<PARAMS>(a, b)?;
     }
@@ -473,7 +477,7 @@ fn solve(a: &[[f64; PARAMS]; PARAMS], b: &[f64; PARAMS], entries: usize) -> Opti
 fn residuals(meas: &[Measurement], theta: &Params, entries: usize, out: &mut [f64]) {
     for (m, r) in meas.iter().zip(out.iter_mut()) {
         let (idx, val) = m.row();
-        let fit: f64 = (0..entries).map(|i| val[i] * theta[idx[i]]).sum();
+        let fit: f64 = (0..entries).map(|i| val[i] * theta.0[idx[i]]).sum();
         *r = f64::from(m.offset) - fit;
     }
 }
@@ -486,7 +490,7 @@ fn irls(
     weights: &mut [f64],
     res: &mut [f64],
 ) -> Option<Params> {
-    let mut theta = Params::zeros();
+    let mut theta: Params = zeros_vec();
     for _it in 0..IRLS_ITERATIONS {
         let (a, b) = normal_equations(meas, weights, entries);
         theta = solve(&a, &b, entries)?;
@@ -633,7 +637,7 @@ mod tests {
     fn render_distorted(n: usize, border: usize, sigma: f64, srgb: bool, k1: f64) -> Vec<u8> {
         let dark = layout(n, border);
         let h = Homography::square_to_quad(&OUTLINE).unwrap();
-        let inv = h.h.try_inverse().unwrap();
+        let inv = try_inverse_3x3(&h.h).unwrap();
         let ss = 4;
         let mut lin = vec![0.0f64; SIZE * SIZE];
         for y in 0..SIZE {
@@ -644,8 +648,8 @@ mod tests {
                         let px = x as f64 + (sx as f64 + 0.5) / ss as f64;
                         let py = y as f64 + (sy as f64 + 0.5) / ss as f64;
                         let [px, py] = undistort([px, py], k1);
-                        let q = inv * nalgebra::Vector3::new(px, py, 1.0);
-                        let (cu, cv) = (q[0] / q[2], q[1] / q[2]);
+                        let q = inv * vec3(px, py, 1.0);
+                        let (cu, cv) = (q.0[0] / q.0[2], q.0[1] / q.0[2]);
                         let (u, v) = ((cu + 1.0) * 0.5 * n as f64, (cv + 1.0) * 0.5 * n as f64);
                         let inside = (0.0..n as f64).contains(&u) && (0.0..n as f64).contains(&v);
                         let is_dark = inside && dark[v as usize * n + u as usize];

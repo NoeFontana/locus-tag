@@ -41,6 +41,8 @@ pub(crate) mod funnel;
 pub(crate) mod gradient;
 /// Image buffer abstractions.
 pub mod image;
+/// Fixed-size stack linear algebra helpers on `helicoid-linalg`.
+pub(crate) mod linalg;
 /// Photometric calibration of decoded marker corners from their bit edges.
 pub(crate) mod marker_inset;
 /// Model-based edge pose refinement (opt-in Accurate-mode post-decode stage).

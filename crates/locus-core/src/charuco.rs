@@ -27,9 +27,12 @@ use crate::board::{
     BoardPose, CharucoTopology, LoRansacConfig, PointCorrespondences, RobustPoseSolver,
 };
 use crate::image::ImageView;
+#[cfg(test)]
+use crate::linalg::mat2;
+use crate::linalg::try_inverse_2x2;
 use crate::pose::CameraIntrinsics;
 use crate::pose_weighted::compute_corner_covariance;
-use nalgebra::Matrix2;
+use helicoid_linalg::Mat2;
 use std::sync::Arc;
 
 // ── Telemetry sub-buffer ──────────────────────────────────────────────────
@@ -211,7 +214,7 @@ pub struct CharucoRefiner {
     // `crate::board::solve_seed_from_ippe_enumeration`.
     scratch_img: Box<[Point2f]>,
     scratch_obj: Box<[[f64; 3]]>,
-    scratch_info: Box<[Matrix2<f64>]>,
+    scratch_info: Box<[Mat2<f64>]>,
     /// `scratch_seen[id]` is `true` when saddle `id` has already been claimed
     /// by a tag in the current frame.  Reset selectively each frame.
     scratch_seen: Box<[bool]>,
@@ -263,7 +266,7 @@ impl CharucoRefiner {
             solver: RobustPoseSolver::new().with_lo_ransac_config(ransac_cfg),
             scratch_img: vec![Point2f { x: 0.0, y: 0.0 }; n].into_boxed_slice(),
             scratch_obj: vec![[0.0f64; 3]; n].into_boxed_slice(),
-            scratch_info: vec![Matrix2::identity(); n].into_boxed_slice(),
+            scratch_info: vec![Mat2::identity(); n].into_boxed_slice(),
             scratch_seen: vec![false; n].into_boxed_slice(),
             scratch_saddle_ids: vec![0usize; n].into_boxed_slice(),
             scratch_touched: vec![0usize; n].into_boxed_slice(),
@@ -411,11 +414,11 @@ impl CharucoRefiner {
                 let cov =
                     compute_corner_covariance(img, [px, py], 0.1, 2.0, Self::ST_RADIUS as i32);
                 debug_assert!(
-                    cov.try_inverse().is_some(),
+                    try_inverse_2x2(&cov).is_some(),
                     "Tikhonov invariant violated: compute_corner_covariance produced \
                      a singular Σ_c at ({px}, {py}); see finalize_corner_covariance",
                 );
-                let Some(info) = cov.try_inverse() else {
+                let Some(info) = try_inverse_2x2(&cov) else {
                     if TELEMETRY {
                         record_rejection(
                             &mut batch.telemetry,
@@ -739,7 +742,7 @@ mod tests {
             let info = refiner.scratch_info[i];
             for r in 0..2 {
                 for c in 0..2 {
-                    let v = info[(r, c)];
+                    let v = info.get(r, c);
                     assert!(
                         v.is_finite(),
                         "admitted saddle {i} info[{r},{c}] must be finite, got {v}"
@@ -758,17 +761,13 @@ mod tests {
     #[test]
     fn singular_covariance_try_inverse_returns_none() {
         // A genuinely singular 2×2: `[[1, 1], [1, 1]]` has rank 1, det = 0.
-        let singular = Matrix2::<f64>::new(1.0, 1.0, 1.0, 1.0);
+        let singular = mat2(1.0, 1.0, 1.0, 1.0);
         assert!(
-            singular.try_inverse().is_none(),
+            try_inverse_2x2(&singular).is_none(),
             "singular 2×2 must be uninvertible — the rejection contract \
              relies on this for the F6 skip-and-record-rejection branch"
         );
 
-        // And the recovery shape we use in the implementation: an info
-        // matrix recovered via `try_inverse` must be `Some(_)` only on
-        // invertible input, so the `let Some(info) = cov.try_inverse()`
-        // binding is sufficient to drive the saddle-skip control flow.
-        assert!(Matrix2::<f64>::identity().try_inverse().is_some());
+        assert!(try_inverse_2x2(&Mat2::identity()).is_some());
     }
 }

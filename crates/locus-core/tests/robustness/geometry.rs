@@ -32,11 +32,14 @@ proptest! {
 
         // Must not panic, and if a homography is returned it must be finite.
         if let Some(h) = Homography::square_to_quad(&corners) {
-            for (i, v) in h.h.iter().enumerate() {
-                prop_assert!(
-                    v.is_finite(),
-                    "square_to_quad returned a non-finite entry h[{i}] = {v} for corners {corners:?}",
-                );
+            for c in 0..3 {
+                for r in 0..3 {
+                    let v = h.h.get(r, c);
+                    prop_assert!(
+                        v.is_finite(),
+                        "square_to_quad returned a non-finite entry h[{r},{c}] = {v} for corners {corners:?}",
+                    );
+                }
             }
         }
     }
@@ -68,18 +71,22 @@ proptest! {
         };
 
         if let (Some(pose), _) = estimate_tag_pose(&intrinsics, &corners, tag_size, None) {
-            for v in pose.translation().iter() {
+            for v in pose.translation().0 {
                 prop_assert!(
                     v.is_finite(),
                     "estimate_tag_pose returned non-finite translation {:?} for corners {corners:?}",
                     pose.translation(),
                 );
             }
-            for v in pose.rotation_matrix().iter() {
-                prop_assert!(
-                    v.is_finite(),
-                    "estimate_tag_pose returned a non-finite rotation entry {v} for corners {corners:?}",
-                );
+            let r_mat = pose.rotation_matrix();
+            for c in 0..3 {
+                for r in 0..3 {
+                    let v = r_mat.get(r, c);
+                    prop_assert!(
+                        v.is_finite(),
+                        "estimate_tag_pose returned a non-finite rotation entry {v} for corners {corners:?}",
+                    );
+                }
             }
         }
     }

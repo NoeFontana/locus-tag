@@ -634,12 +634,12 @@ fn restore_chamfered_corners(contour: &[Point], corners: &mut [Point]) {
         }
         // Principal direction of the scatter; within 30° of the side, or it fitted something
         // else.
-        let angle = 0.5 * (2.0 * cov[(0, 1)]).atan2(cov[(0, 0)] - cov[(1, 1)]);
+        let angle = 0.5 * (2.0 * cov.get(0, 1)).atan2(cov.get(0, 0) - cov.get(1, 1));
         let dir = [angle.cos(), angle.sin()];
         if (dir[0] * along[0] + dir[1] * along[1]).abs() < 0.866 {
             continue;
         }
-        *line = Some(([start.x + mean.x, start.y + mean.y], dir, length));
+        *line = Some(([start.x + mean.0[0], start.y + mean.0[1]], dir, length));
     }
     let centre = [
         0.25 * (corners[0].x + corners[1].x + corners[2].x + corners[3].x),
@@ -1985,9 +1985,9 @@ fn fit_edge_line_curved<C: crate::camera::CameraModel>(
     let centroid = moments.centroid()?;
     let cov = moments.covariance()?;
     let n_vec =
-        crate::moments::min_eigenvector_2x2_symmetric(cov[(0, 0)], cov[(0, 1)], cov[(1, 1)]);
-    let c = -(n_vec.x * centroid.x + n_vec.y * centroid.y);
-    Some((n_vec.x, n_vec.y, c))
+        crate::moments::min_eigenvector_2x2_symmetric(cov.get(0, 0), cov.get(0, 1), cov.get(1, 1));
+    let c = -(n_vec.0[0] * centroid.0[0] + n_vec.0[1] * centroid.0[1]);
+    Some((n_vec.0[0], n_vec.0[1], c))
 }
 
 /// Camera-aware edge score for the straight-space quad extractor: the minimum over the four

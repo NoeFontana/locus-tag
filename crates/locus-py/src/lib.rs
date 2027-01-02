@@ -673,7 +673,7 @@ impl BoardEstimator {
                 .map_err(|e| PyRuntimeError::new_err(format!("pose array layout error: {e}")))?;
             ps.copy_from_slice(&bp.pose.to_packed());
 
-            let cov_opt = if bp.covariance.iter().all(|v| v.is_finite()) {
+            let cov_opt = if (0..6).all(|r| (0..6).all(|c| bp.covariance.get(r, c).is_finite())) {
                 // SAFETY: see "NumPy allocation safety contract" in module docs.
                 let cov_arr = unsafe { PyArray2::<f64>::new(py, [6, 6], false) };
                 // SAFETY: see "NumPy allocation safety contract" in module docs.
@@ -681,7 +681,7 @@ impl BoardEstimator {
                     .map_err(|e| PyRuntimeError::new_err(format!("cov array layout error: {e}")))?;
                 for row in 0..6 {
                     for col in 0..6 {
-                        cs[row * 6 + col] = bp.covariance[(row, col)];
+                        cs[row * 6 + col] = bp.covariance.get(row, col);
                     }
                 }
                 Some(cov_arr.unbind())
@@ -926,7 +926,7 @@ impl CharucoRefiner {
                     .map_err(|e| PyRuntimeError::new_err(format!("pose slice: {e}")))?
                     .copy_from_slice(&bp.pose.to_packed());
             }
-            let cov_opt = if bp.covariance.iter().all(|v| v.is_finite()) {
+            let cov_opt = if (0..6).all(|r| (0..6).all(|c| bp.covariance.get(r, c).is_finite())) {
                 // SAFETY: see "NumPy allocation safety contract" in module docs.
                 let cov_arr = unsafe { PyArray2::<f64>::new(py, [6, 6], false) };
                 // SAFETY: see "NumPy allocation safety contract" in module docs.
@@ -936,7 +936,7 @@ impl CharucoRefiner {
                         .map_err(|e| PyRuntimeError::new_err(format!("cov slice: {e}")))?;
                     for row in 0..6 {
                         for col in 0..6 {
-                            cs[row * 6 + col] = bp.covariance[(row, col)];
+                            cs[row * 6 + col] = bp.covariance.get(row, col);
                         }
                     }
                 }

@@ -94,11 +94,19 @@ fn fit_affine_board_to_image(board_pts: &[[f64; 2]], image_pts: &[[f64; 2]]) -> 
         spy_y += py * by;
         spy += py;
     }
-    let m = nalgebra::Matrix3::new(sxx, sxy, sx, sxy, syy, sy, sx, sy, sn);
-    let m_inv = m.try_inverse()?;
-    let abc = m_inv * nalgebra::Vector3::new(spx_x, spx_y, spx);
-    let def = m_inv * nalgebra::Vector3::new(spy_x, spy_y, spy);
-    Some([abc.x, abc.y, abc.z, def.x, def.y, def.z])
+    let m = helicoid_linalg::Matrix::from_cols([
+        helicoid_linalg::Vector([sxx, sxy, sx]),
+        helicoid_linalg::Vector([sxy, syy, sy]),
+        helicoid_linalg::Vector([sx, sy, sn]),
+    ]);
+    let (adj, det) = m.inverse_adj();
+    if !det.is_finite() || det.abs() <= 1e-18 {
+        return None;
+    }
+    let m_inv = adj.scale(1.0 / det);
+    let abc = m_inv * helicoid_linalg::Vector([spx_x, spx_y, spx]);
+    let def = m_inv * helicoid_linalg::Vector([spy_x, spy_y, spy]);
+    Some([abc.0[0], abc.0[1], abc.0[2], def.0[0], def.0[1], def.0[2]])
 }
 
 /// Apply the affine map from [`fit_affine_board_to_image`] to a board-plane point.

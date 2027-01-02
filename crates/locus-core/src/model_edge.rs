@@ -31,7 +31,10 @@
 //! robust Huber loss so the clean bulk (not a few latched/biased edges) controls
 //! the rotation. See `docs/engineering/benchmarking/model_edge_refinement_*`.
 
-use nalgebra::{Matrix3, Vector3, Vector6};
+use crate::linalg::{
+    Mat6, Vec6, chol_solve_checked, mat_all_finite, mat3_trace, outer3, vec3, zeros_mat, zeros_vec,
+};
+use helicoid_linalg::{Mat3, Vec3};
 
 use crate::image::ImageView;
 use crate::pose::{
@@ -163,11 +166,21 @@ const MAX_SAMPLES: usize = 1024;
 /// A fixed edge measurement: the model point (tag frame), the measured sub-pixel
 /// edge point (image px), and the edge normal (image px). Held constant while the
 /// inner LM adjusts the pose to fit these targets.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Sample {
-    p: Vector3<f64>,
+    p: Vec3<f64>,
     m: [f64; 2],
     n: [f64; 2],
+}
+
+impl Default for Sample {
+    fn default() -> Self {
+        Self {
+            p: zeros_vec(),
+            m: [0.0; 2],
+            n: [0.0; 2],
+        }
+    }
 }
 
 /// Measure the sub-pixel edge offset along the normal `(nx, ny)` through the
@@ -250,19 +263,19 @@ fn measure_crossing(
 fn project_with_normal(
     intr: &CameraIntrinsics,
     pose: &PoseMatrix,
-    p_tag: Vector3<f64>,
-    tan_tag: Vector3<f64>,
+    p_tag: Vec3<f64>,
+    tan_tag: Vec3<f64>,
 ) -> Option<([f64; 2], [f64; 2])> {
     let p_cam = pose.apply(&p_tag);
-    if p_cam.z < 1e-4 {
+    if p_cam.0[2] < 1e-4 {
         return None;
     }
-    let [pu, pv] = intr.distort_normalized(p_cam.x / p_cam.z, p_cam.y / p_cam.z);
+    let [pu, pv] = intr.distort_normalized(p_cam.0[0] / p_cam.0[2], p_cam.0[1] / p_cam.0[2]);
     let p2 = pose.apply(&(p_tag + tan_tag));
-    if p2.z < 1e-4 {
+    if p2.0[2] < 1e-4 {
         return None;
     }
-    let [pu2, pv2] = intr.distort_normalized(p2.x / p2.z, p2.y / p2.z);
+    let [pu2, pv2] = intr.distort_normalized(p2.0[0] / p2.0[2], p2.0[1] / p2.0[2]);
     let (mut tx, mut ty) = (pu2 - pu, pv2 - pv);
     let tn = (tx * tx + ty * ty).sqrt();
     if tn < 1e-9 {
@@ -299,14 +312,8 @@ fn measure_samples(
                 let eps = TAN_EPS_FRAC * h; // local tangent step (see const doc)
                 // Vertical boundary (const x): edge along +y. Horizontal: along +x.
                 for (p_tag, tan_tag) in [
-                    (
-                        Vector3::new(g * h, along * h, 0.0),
-                        Vector3::new(0.0, eps, 0.0),
-                    ),
-                    (
-                        Vector3::new(along * h, g * h, 0.0),
-                        Vector3::new(eps, 0.0, 0.0),
-                    ),
+                    (vec3(g * h, along * h, 0.0), vec3(0.0, eps, 0.0)),
+                    (vec3(along * h, g * h, 0.0), vec3(eps, 0.0, 0.0)),
                 ] {
                     if ns >= MAX_SAMPLES {
                         return ns;
@@ -351,11 +358,11 @@ fn fixed_cost(intr: &CameraIntrinsics, pose: &Pose, samples: &[Sample]) -> f64 {
     let pose = pose.matrix();
     for s in samples {
         let p_cam = pose.apply(&s.p);
-        if p_cam.z < 1e-4 {
+        if p_cam.0[2] < 1e-4 {
             cost += BEHIND_PENALTY;
             continue;
         }
-        let [pu, pv] = intr.distort_normalized(p_cam.x / p_cam.z, p_cam.y / p_cam.z);
+        let [pu, pv] = intr.distort_normalized(p_cam.0[0] / p_cam.0[2], p_cam.0[1] / p_cam.0[2]);
         let res = (s.m[0] - pu) * s.n[0] + (s.m[1] - pv) * s.n[1];
         cost += edge_huber(res).1;
     }
@@ -378,20 +385,20 @@ fn edge_normal_equations(
     intr: &CameraIntrinsics,
     pose: &Pose,
     samples: &[Sample],
-) -> (nalgebra::Matrix6<f64>, Vector6<f64>, f64) {
+) -> (Mat6, Vec6, f64) {
     let pose = pose.matrix();
     let mut ne = BodyFrameNormalEquations::new(&pose.r);
     let mut cost = 0.0;
     for s in samples {
         let p_cam = pose.apply(&s.p);
-        let z = p_cam.z;
+        let z = p_cam.0[2];
         if z < 1e-4 {
             cost += BEHIND_PENALTY; // consistent with `fixed_cost`
             continue;
         }
         let z_inv = 1.0 / z;
         let ([pu, pv], du, dv) =
-            projection_and_gradient(intr, p_cam.x * z_inv, p_cam.y * z_inv, z_inv);
+            projection_and_gradient(intr, p_cam.0[0] * z_inv, p_cam.0[1] * z_inv, z_inv);
         let (res_u, res_v) = (s.m[0] - pu, s.m[1] - pv);
         let (n0, n1) = (s.n[0], s.n[1]);
         // 1-D residual along the edge normal, under a robust Huber loss so the
@@ -487,8 +494,8 @@ pub(crate) fn refine_pose_model_edges(
         // (translation) into the emitted body-frame covariance — do not reuse the
         // corner-solve covariance for the refined pose.
         let (refined, _jtj) = nielsen_lm(pose, &EDGE_LM, |p| edge_normal_equations(intr, p, set));
-        if !refined.translation().iter().all(|x| x.is_finite())
-            || !refined.rotation_matrix().iter().all(|x| x.is_finite())
+        if !crate::linalg::vec_all_finite(&refined.translation())
+            || !mat_all_finite(&refined.rotation_matrix())
         {
             return None;
         }
@@ -518,27 +525,23 @@ fn finalize(
     // Only the translation moves here.
     let rot = pose.rotation_matrix();
     'reanchor: for _ in 0..TRANS_ITERS {
-        let mut ata = Matrix3::<f64>::zeros();
-        let mut atb = Vector3::<f64>::zeros();
+        let mut ata: Mat3<f64> = zeros_mat();
+        let mut atb: Vec3<f64> = zeros_vec();
         let trans = pose.translation();
         for i in 0..4 {
             let p_cam = rot * obj[i] + trans;
-            let z = p_cam.z;
+            let z = p_cam.0[2];
             if z < 1e-4 {
                 pose = pose.with_translation(init.translation());
                 break 'reanchor;
             }
             let z_inv = 1.0 / z;
             let ([pu, pv], du, dv) =
-                projection_and_gradient(intr, p_cam.x * z_inv, p_cam.y * z_inv, z_inv);
-            ata += du * du.transpose() + dv * dv.transpose();
-            atb += du * (corners[i][0] - pu) + dv * (corners[i][1] - pv);
+                projection_and_gradient(intr, p_cam.0[0] * z_inv, p_cam.0[1] * z_inv, z_inv);
+            ata = ata + outer3(du, du) + outer3(dv, dv);
+            atb = atb + du.scale(corners[i][0] - pu) + dv.scale(corners[i][1] - pv);
         }
-        let Some(dt) = ata
-            .cholesky()
-            .map(|c| c.solve(&atb))
-            .filter(|d| d.iter().all(|x| x.is_finite()))
-        else {
+        let Some(dt) = chol_solve_checked(&ata, atb) else {
             pose = pose.with_translation(init.translation());
             break 'reanchor;
         };
@@ -550,7 +553,7 @@ fn finalize(
 
     // --- No-worse gate: reject implausibly large jumps from the corner pose.
     let r_rel = init.rotation_matrix().transpose() * pose.rotation_matrix();
-    let cos_ang = ((r_rel.trace() - 1.0) * 0.5).clamp(-1.0, 1.0);
+    let cos_ang = ((mat3_trace(&r_rel) - 1.0) * 0.5).clamp(-1.0, 1.0);
     if cos_ang.acos() > MAX_ROT_CHANGE_RAD {
         return None;
     }
@@ -567,7 +570,7 @@ mod tests {
     use super::*;
 
     fn frontal_pose(z: f64) -> Pose {
-        Pose::new(Matrix3::identity(), Vector3::new(0.0, 0.0, z))
+        Pose::new(Mat3::identity(), vec3(0.0, 0.0, z))
     }
 
     // A contrast-free image exposes no edges → the stage must decline (return
@@ -591,10 +594,8 @@ mod tests {
     fn jacobian_matches_finite_difference() {
         let intr = CameraIntrinsics::new(800.0, 800.0, 320.0, 240.0);
         // A tilted, off-centre pose so all six DOF are genuinely exercised.
-        let rot = nalgebra::Rotation3::new(Vector3::new(0.15, -0.10, 0.05))
-            .matrix()
-            .into_owned();
-        let pose = Pose::new(rot, Vector3::new(0.02, -0.01, 1.5));
+        let rot = crate::linalg::rotation_from_scaled_axis(vec3(0.15, -0.10, 0.05));
+        let pose = Pose::new(rot, vec3(0.02, -0.01, 1.5));
         let pts = [
             [-0.05, -0.05],
             [0.05, -0.03],
@@ -606,9 +607,9 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(i, [x, y])| {
-                let p = Vector3::new(*x, *y, 0.0);
+                let p = vec3(*x, *y, 0.0);
                 let pc = pose.rotation_matrix() * p + pose.translation();
-                let [u, v] = intr.distort_normalized(pc.x / pc.z, pc.y / pc.z);
+                let [u, v] = intr.distort_normalized(pc.0[0] / pc.0[2], pc.0[1] / pc.0[2]);
                 let ang = 0.3 * i as f64; // vary the normal per sample
                 let (nx, ny) = (ang.cos(), ang.sin());
                 // Alternate the offset so some residuals are Huber INLIERS (0.3 px <
@@ -629,16 +630,16 @@ mod tests {
         let analytic = -jtr; // d/dξ of Σ ½·residual²
         let eps = 1e-6;
         for k in 0..6 {
-            let mut dp = Vector6::zeros();
-            dp[k] = eps;
+            let mut dp = zeros_vec();
+            dp.0[k] = eps;
             let cp = fixed_cost(&intr, &pose.retract(&dp), &samples);
-            dp[k] = -eps;
+            dp.0[k] = -eps;
             let cm = fixed_cost(&intr, &pose.retract(&dp), &samples);
             let fd = (cp - cm) / (2.0 * eps);
             assert!(
-                (fd - analytic[k]).abs() < 1e-2 + 1e-4 * analytic[k].abs(),
+                (fd - analytic.0[k]).abs() < 1e-2 + 1e-4 * analytic.0[k].abs(),
                 "DOF {k}: finite-diff {fd} vs analytic {}",
-                analytic[k]
+                analytic.0[k]
             );
         }
     }

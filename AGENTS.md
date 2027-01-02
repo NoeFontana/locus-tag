@@ -43,7 +43,7 @@ Always enforce [`docs/engineering/core.md`](docs/engineering/core.md) and [`docs
 - **Zero hot-loop allocations (`detect()`):** never allocate via `Vec::new`, `Box::new`, or `HashMap::new` on the hot path — use `bumpalo::Bump` arenas or stack containers (`SmallVec` / fixed arrays). Large SoA structs (≥64 KB, e.g. `DetectionBatch`) must expose only `new_boxed() -> Box<Self>` (never by-value `-> Self` or `Default`).
 - **Safety & error handling:** `unsafe_code = "deny"` / `undocumented_unsafe_blocks = "deny"` (every `unsafe` needs a preceding `// SAFETY:` comment); `unwrap_used`, `expect_used`, and `panic` are denied (`thiserror` + `Result`).
 - **FFI & SIMD boundary:** validate contiguous `PyReadonlyArray2<u8>` strides once and raise `ValueError` on non-contiguous views; never copy into `Vec<u8>`. SIMD image buffers require ≥3 bytes tail padding.
-- **Dependencies:** no `rand` / stochastic crates in `[dependencies]` (only `[dev-dependencies]` or optional `bench-internals`). Set `default-features = false` + explicit `features = [...]` on `nalgebra`, `ndarray`, `helicoid`, `helicoid-linalg`. Every `tracing` dep must set `features = ["release_max_level_info"]`.
+- **Dependencies:** no `rand` / stochastic crates in `[dependencies]` (only `[dev-dependencies]` or optional `bench-internals`). Set `default-features = false` + explicit `features = [...]` on `ndarray`, `helicoid`, `helicoid-linalg`. Every `tracing` dep must set `features = ["release_max_level_info"]`.
 - **Profiles:** `crates/locus-core/profiles/*.json` are authoritative over Rust constants and embedded via `include_str!`; run `just schema-check` after config changes.
 - **Toolchain:** stable Rust, edition `2024`, MSRV `1.92`, Python `>=3.11` (`abi3-py311` wheel).
 
