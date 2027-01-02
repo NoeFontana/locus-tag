@@ -14,7 +14,7 @@ use std::process::Command;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-/// OpenCV release the references are built against (matches the Liu4K report).
+/// OpenCV release the references are built against.
 const OPENCV_TAG: &str = "4.10.0";
 const OPENCV_REPO: &str = "https://github.com/opencv/opencv.git";
 /// aruco_nano is header-only; pinned to the commit the published comparison used.
@@ -128,7 +128,7 @@ usage: cargo xtask sota <command>          (comparative benchmarking)
   all    <dataset> [opts]    setup + fetch + run + score + report
 
   <dataset> may be <name>@<tag>: same benchmark, separate run directory
-  (e.g. `run liu4k@t1 --jobs 1 --stride 4` for serial timing next to the accuracy run).
+  (e.g. `run tumvi@t1 --jobs 1 --stride 4` for serial timing next to the accuracy run).
 
 run options:
   --detectors a,b,...        default: locus:standard,locus:grid,locus:high_accuracy,aruco_nano,

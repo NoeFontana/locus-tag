@@ -36,23 +36,16 @@ class Metric:
 
 
 _LATENCY = Metric("ms_mean", "ms/img", higher_is_better=False, digits=1, timing=True)
+_BOARD_METRICS = [
+    Metric("recall", "Recall %", True),
+    Metric("precision", "Precision %", True),
+    Metric("loo_common_median_px", "LOO px, common tags (median)", False, 3),
+    Metric("loo_common_p90_px", "LOO px, common tags (p90)", False, 3),
+    _LATENCY,
+]
 METRICS: dict[str, list[Metric]] = {
-    "liu4k": [
-        Metric("recall", "Recall %", True),
-        Metric("precision", "Precision %", True),
-        Metric("f1", "F1", True),
-        Metric(
-            "corner_debiased_common_median", "Corner px, debiased, common tags (median)", False, 3
-        ),
-        _LATENCY,
-    ],
-    "euroc": [
-        Metric("recall", "Recall %", True),
-        Metric("precision", "Precision %", True),
-        Metric("loo_common_median_px", "LOO px, common tags (median)", False, 3),
-        Metric("loo_common_p90_px", "LOO px, common tags (p90)", False, 3),
-        _LATENCY,
-    ],
+    "tumvi": _BOARD_METRICS,
+    "euroc": _BOARD_METRICS,
     "gt": [
         Metric("recall", "Recall %", True),
         Metric("precision", "Precision %", True),
@@ -149,7 +142,7 @@ def _side_cols(rows: dict[str, dict[str, Any]]) -> list[str]:
 
 
 def _detector_table(scorer: str, rows: dict[str, dict[str, Any]], order: list[str]) -> list[str]:
-    if scorer == "euroc":
+    if scorer in ("euroc", "tumvi"):
         out = [
             "| Detector | Recall % | Precision % | FP | ms/img | LOO median px (common) "
             "| LOO p90 px (common) | LOO median px (own) |",
@@ -237,7 +230,7 @@ def render(
     ]
     out.append("")
     m = score.get("_meta", {})
-    if spec.scorer == "euroc":
+    if spec.scorer in ("euroc", "tumvi"):
         out += [
             f"Ground-truth-free protocol (see `tools/bench/sota/score.py`): "
             f"{m.get('reference_frames')} frames with a pooled board fit; leave-one-tag-out "

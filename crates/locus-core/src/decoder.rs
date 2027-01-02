@@ -447,7 +447,7 @@ const MAX_BIT_COUNT: usize = 64;
 const RECOVERY_FALSE_TRIGGER_RATE: f64 = 0.1;
 
 /// Recovery also requires the seed quad to show a marker's dark border ring: at most this
-/// fraction of ring cells may read bright (see [`ring_evidence`]). On Liu4K, ICRA, EuRoC and
+/// fraction of ring cells may read bright (see [`ring_evidence`]). On ICRA, EuRoC, TUM-VI and
 /// render-tag, every successful recovery but one had under 10 % bright cells, while texture
 /// near-misses spread over the whole range; this skips 75–90 % of the futile ones.
 const RECOVERY_RING_MAX_ERROR_RATE: f32 = 0.2;

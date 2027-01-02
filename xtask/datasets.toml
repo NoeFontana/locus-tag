@@ -12,7 +12,7 @@
 # copies fetched from a different pin (stamp file `.locus-dataset.json` in `dest`).
 #
 # Fields
-#   kind        hf-hub-subsets | hf-archive | url-zip
+#   kind        hf-hub-subsets | hf-archive | url-archive
 #   dest        local directory, relative to the repository root
 #   ready       path(s) under `dest` whose existence means "already fetched" (they only
 #               appear on success: archives are staged, then renamed into place)
@@ -108,18 +108,19 @@ citation = "Burri et al., The EuRoC micro aerial vehicle datasets, IJRR 35(10), 
 source_url = "https://doi.org/10.3929/ethz-b-000690084"
 consumers = ["regression_euroc.rs", "tests/test_euroc.py", "cargo xtask sota (euroc)"]
 
-[liu4k]
-description = "Liu4K: 924 4K photos with alpha-blended ARUCO_MIP_36h12 markers (aruco_nano paper)"
-kind = "url-zip"
-url = "https://zenodo.org/api/records/18667018/files/liu4k.zip/content"
-md5 = "e8fafe5444a9e346f25123151ef1a699"  # from the Zenodo record metadata
-size = 4015411869
-dest = "tests/data/liu4k"
-ready = ["liu4k_markers_1024"]
+[tumvi]
+description = "TUM VI Benchmark calib-cam1 sequence (6x6 Kalibr AprilGrid, 2-bit tag border, 512x512 16-bit fisheye), cam0 + cam1"
+kind = "url-archive"
+url = "https://cdn3.vision.in.tum.de/tumvi/exported/euroc/512_16/dataset-calib-cam1_512_16.tar"
+md5 = "7a90893513eda0d345ef3ae032302614"
+size = 306227200
+dest = "tests/data/tumvi"
+env = "LOCUS_TUMVI_DATASET_DIR"
+ready = ["dataset-calib-cam1_512_16/mav0"]
 license = "CC-BY-4.0"
-citation = "Muñoz-Salinas, R. Liu4K dataset employed for Aruco_Nano paper. Zenodo (2026). doi:10.5281/zenodo.18667018"
-source_url = "https://doi.org/10.5281/zenodo.18667018"
-consumers = ["bench real --dataset liu4k", "cargo xtask sota (liu4k)"]
+citation = "Schubert et al., The TUM VI Benchmark for Evaluating Visual-Inertial Odometry, IROS 2018. doi:10.1109/IROS.2018.8593419"
+source_url = "https://cvg.cit.tum.de/data/datasets/visual-inertial-dataset"
+consumers = ["tests/test_tumvi.py", "cargo xtask sota (tumvi)"]
 
 # ── Comparative benchmarks (`cargo xtask sota`) ──────────────────────────────────────────
 #
@@ -132,7 +133,7 @@ consumers = ["bench real --dataset liu4k", "cargo xtask sota (liu4k)"]
 #   family          Locus `TagFamily`; `opencv_dict` the cv::aruco dictionary (`refrun`)
 #   apriltag_family AprilTag 3 family, when the layout is one AprilTag 3 can decode
 #   border_bits     black-border width in bits (Kalibr AprilGrid prints 2)
-#   scorer          liu4k (aruco_nano testperf rule) | euroc (GT-free board protocol) |
+#   scorer          tumvi (GT-free fisheye board protocol) | euroc (GT-free radtan board protocol) |
 #                   gt-csv (ICRA `tags.csv`) | gt-hub (render-tag `rich_truth.json`)
 #   gt              ground-truth file, relative to the same root as `images`
 #   gt_convention   pixel-centre convention of the GT corners: "opencv" (integer centres) or
@@ -140,14 +141,18 @@ consumers = ["bench real --dataset liu4k", "cargo xtask sota (liu4k)"]
 #   unsupported     reference -> reason it cannot decode the dataset *as published*; it is
 #                   skipped unless `--include-unsupported`, and never patched
 
-[sota.liu4k]
-data = "liu4k"
-images = "liu4k_markers_1024/*.jpg"
-family = "ArUcoMip36h12"
-opencv_dict = "ARUCO_MIP_36h12"
-border_bits = 1
-scorer = "liu4k"
+[sota.tumvi]
+data = "tumvi"
+images = "dataset-calib-cam1_512_16/mav0/cam0/data/*.png"
+family = "AprilTag36h11"
+opencv_dict = "APRILTAG_36h11"
+apriltag_family = "tag36h11"
+border_bits = 2
+scorer = "tumvi"
 gt_convention = "opencv"
+[sota.tumvi.unsupported]
+aruco_nano = "2-bit black border (Kalibr AprilGrid): its bit grid is hard-coded to markerSize + 2"
+apriltag3 = "2-bit black border (Kalibr AprilGrid): tag36h11 layout fixes a 1-bit border"
 
 [sota.euroc]
 data = "euroc"

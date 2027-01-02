@@ -7,7 +7,7 @@
 Locus detects AprilTag and ArUco markers, as well as AprilGrid and ChArUco boards. It is written in Rust with zero-copy NumPy bindings for Python, releases the GIL during detection, and avoids heap allocation inside `detect()`.
 
 > [!WARNING]
-> **Pre-1.0 / experimental.** The API may break before `1.0.0`, distortion-model support is slated for a redesign, and real-camera validation is still expanding (EuRoC and Liu4K are benchmarked today). Permissively licensed real-camera datasets are welcome—open an issue to share one.
+> **Pre-1.0 / experimental.** The API may break before `1.0.0`, distortion-model support is slated for a redesign, and real-camera validation is still expanding (EuRoC and TUM-VI are benchmarked today). Permissively licensed real-camera datasets are welcome—open an issue to share one.
 
 ## Quick start
 

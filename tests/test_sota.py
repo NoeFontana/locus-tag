@@ -9,8 +9,6 @@ import numpy as np
 import pytest
 
 from tools.bench import dataset_registry as dsm
-from tools.bench.liu4k import score_detections
-from tools.bench.matching import TagGroundTruth
 from tools.bench.sota import report, score, spec
 
 _DATA = """
@@ -22,7 +20,7 @@ dest = "tests/data/hub_cache"
 license = "MIT"
 
 [arc]
-kind = "url-zip"
+kind = "url-archive"
 url = "https://example.invalid/x.zip"
 md5 = "00000000000000000000000000000000"
 ready = ["x"]
@@ -59,9 +57,12 @@ def _bench(name: str = "b", data: str = "hub", extra: str = 'subset = "s"') -> s
 
 def test_shipped_specs_are_valid() -> None:
     specs = spec.load_specs()
-    assert {"liu4k", "euroc", "icra-forward", "hub-640", "hub-tag16h5"} <= set(specs)
+    assert {"tumvi", "euroc", "icra-forward", "hub-640", "hub-tag16h5"} <= set(specs)
     assert specs["euroc"].border_bits == 2
     assert "aruco_nano" in specs["euroc"].unsupported
+    assert specs["tumvi"].border_bits == 2
+    assert "aruco_nano" in specs["tumvi"].unsupported
+    assert "apriltag3" in specs["tumvi"].unsupported
 
 
 def test_registry_ignores_the_sota_table(tmp_path: Path) -> None:
@@ -110,17 +111,6 @@ def test_show_is_line_safe() -> None:
 def _square(x: float, y: float, side: float = 40.0) -> np.ndarray:
     """Clockwise from top-left (OpenCV / Locus order)."""
     return np.array([[x, y], [x + side, y], [x + side, y + side], [x, y + side]], dtype=np.float64)
-
-
-def test_first_match_reproduces_testperf() -> None:
-    tags = [TagGroundTruth(1, _square(0, 0)), TagGroundTruth(1, _square(5, 0))]
-    corners = np.stack([_square(4, 0), _square(100, 100), _square(1, 0)])
-    ids = [1, 1, 1]
-    pairs = score.first_match(ids, corners, tags, 10.0)
-    # First unmatched same-id GT within range, in GT order (not the nearest one).
-    assert pairs == [(0, 0), (2, 1)]
-    tp, fp, fn = score_detections(ids, corners, tags)
-    assert (tp, fp, fn) == (len(pairs), len(corners) - len(pairs), len(tags) - len(pairs))
 
 
 def test_corner_permutation_is_fixed_per_detector_not_per_instance() -> None:
@@ -230,7 +220,7 @@ def test_win_table_compares_against_best_reference_and_ties_win() -> None:
 
 def test_win_table_does_not_judge_invalid_timing() -> None:
     rows = {"locus_standard": {"ms_mean": 1.0}, "opencv": {"ms_mean": 9.0}}
-    v = {x.metric.key: x for x in report.win_table(rows, "liu4k", "locus_standard", False)}
+    v = {x.metric.key: x for x in report.win_table(rows, "tumvi", "locus_standard", False)}
     assert v["ms_mean"].win is None
     assert report.verdict_cell(v["ms_mean"]) == "n/a"
 
@@ -501,3 +491,63 @@ def test_euroc_undistortion_inverse_is_exact_to_its_own_tolerance() -> None:
     outer = radius >= 300.0
     assert outer.sum() > 100, "the outer annulus is where an inexact inverse shows up"
     assert err[outer].max() < 1e-8, f"inexact at radius: {err[outer].max():.3e} px"
+
+
+# ── TUM-VI calib-cam1 (Kannala-Brandt fisheye) ───────────────────────────────
+
+
+def test_tumvi_kb_undistortion_inverse_is_exact_to_its_own_tolerance() -> None:
+    rng = np.random.default_rng(11)
+    pts = rng.uniform([0.0, 0.0], [score.TUMVI_W, score.TUMVI_H], size=(4000, 2))
+    # Sample distorted pixels inside the valid fisheye disc and verify exact round-trip.
+    inside = np.linalg.norm(pts - score.TUMVI_K[:2, 2], axis=1) <= score.TUMVI_VALID_RADIUS_PX
+    distorted = pts[inside]
+    assert len(distorted) > 500
+
+    undist = score.TUMVI_CAMERA.undist(distorted)
+    reproj = score.TUMVI_CAMERA.redist(undist)
+    err = np.linalg.norm(reproj - distorted, axis=1)
+    assert err.max() < 1e-9, f"KB inverse did not invert forward model: max {err.max():.3e} px"
+
+    # Also verify exact forward -> inverse on the outer annulus (fisheye rim).
+    radius = np.linalg.norm(distorted - score.TUMVI_K[:2, 2], axis=1)
+    outer = radius >= 200.0
+    assert outer.sum() > 100
+    assert err[outer].max() < 1e-9
+
+
+def test_tumvi_scorer_basic(tmp_path: Path) -> None:
+    # Synthetic board in undistorted TUM-VI coordinates, projected through Kannala-Brandt.
+    cam = score.TUMVI_CAMERA
+    h = np.array([[220.0, 0.0, 175.0], [0.0, 220.0, 180.0], [0.0, 0.0, 1.0]])
+    for label, offsets in (("exact", {}), ("inset", _inset(2.5))):
+        lines = []
+        for k in range(8):
+            ids, corners = [], []
+            for t in range(36):
+                c = cam.redist(score._proj(h, score._board(t, score.DIHEDRAL[0])))
+                if not (
+                    np.all((c >= 3.0) & (c <= [cam.width - 4.0, cam.height - 4.0]))
+                    and cam.modelled(c)
+                ):
+                    continue
+                ids.append(t)
+                corners.append((c + offsets.get(t, 0.0)).tolist())
+            lines.append(
+                json.dumps(
+                    {
+                        "image": f"f{k}.png",
+                        "ms": 1.5,
+                        "ids": ids,
+                        "corners": corners,
+                        "convention": "opencv",
+                    }
+                )
+            )
+        (tmp_path / f"{label}.jsonl").write_text("\n".join(lines) + "\n")
+    r = score.score_tumvi(tmp_path)
+    assert r["_meta"]["reference_frames"] == 8
+    assert r["_meta"]["reference_pool"] == ["exact"]
+    assert r["exact"]["recall"] == pytest.approx(100.0)
+    assert r["exact"]["fp"] == 0
+    assert r["exact"]["loo_own_median_px"] < 0.05

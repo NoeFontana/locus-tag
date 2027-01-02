@@ -7,9 +7,9 @@ Usage::
 The scorer is chosen by the benchmark's ``[sota.<name>]`` table (``xtask/datasets.toml``).
 Every scorer compares corners in OpenCV's integer-pixel-centre convention.
 
-**liu4k** — aruco_nano ``testperf.cpp`` rule (same id, centre distance <= 10 px,
-first-match TP/FP/FN) via :mod:`tools.bench.liu4k`, plus recall by marker side and
-corner error on the matched markers.
+**tumvi** (``dataset-calib-cam1_512_16``, no per-corner GT) uses the same ground-truth-free
+board protocol as **euroc**, with the published cam0 Kannala–Brandt equidistant fisheye
+calibration and exact Newton–Raphson inversion (``TUMVI_VALID_RADIUS_PX = 255.0``).
 
 **gt-csv / gt-hub** (ICRA 2020 ``tags.csv`` / render-tag ``rich_truth.json``) — a detection
 is a TP when it pairs with a same-id GT tag whose centre is within
@@ -17,7 +17,7 @@ is a TP when it pairs with a same-id GT tag whose centre is within
 Detections of tags the GT marks as not fully visible / not evaluable are ignored (neither TP
 nor FP); such tags are not counted as misses.
 
-**Corner error** (liu4k, gt-*) is order-preserving: one dihedral relabelling of the GT corners
+**Corner error** (gt-*) is order-preserving: one dihedral relabelling of the GT corners
 is selected per (benchmark, detector) — the one minimising the median error over all its
 matches — and then applied to every match; it is never chosen per instance. Per-tag error is
 the RMSE over the four corners. ``corner_common_*`` restricts to the GT tags matched by every
@@ -66,7 +66,6 @@ from typing import Any
 import cv2
 import numpy as np
 
-from tools.bench.liu4k import LIU4K_MATCH_THRESHOLD_PX, first_match, load_liu4k
 from tools.bench.matching import (
     MATCH_DISTANCE_THRESHOLD_PX,
     TagGroundTruth,
@@ -279,24 +278,6 @@ def _summarise(tallies: dict[str, Tally]) -> dict[str, Any]:
     return out
 
 
-# ── Liu4K ────────────────────────────────────────────────────────────────────
-
-
-def score_liu4k(spec: Spec, runs_dir: Path) -> dict[str, Any]:
-    gt = load_liu4k(spec.root() / Path(spec.images).parent)
-    tallies: dict[str, Tally] = {}
-    for name, recs in _load_runs(runs_dir).items():
-        t = tallies[name] = Tally()
-        for rec in recs:
-            image = Path(rec["image"]).name
-            frame = Frame(tags=gt[image].tags)
-            corners = _to_opencv(rec)
-            pairs = first_match(rec["ids"], corners, frame.tags, LIU4K_MATCH_THRESHOLD_PX)
-            _tally_frame(t, image, frame, pairs, corners, 0, 0.0)
-            t.ms.append(float(rec["ms"]))
-    return _summarise(tallies)
-
-
 # ── ICRA 2020 / render-tag hub ───────────────────────────────────────────────
 
 
@@ -387,7 +368,7 @@ def score_gt(spec: Spec, runs_dir: Path, gt: dict[str, Frame] | None = None) -> 
     return _summarise(tallies)
 
 
-# ── EuRoC cam_april ──────────────────────────────────────────────────────────
+# ── GT-free board protocol (EuRoC cam_april & TUM-VI calib-cam1) ─────────────
 
 EUROC_K = np.array([[458.654, 0.0, 367.215], [0.0, 457.296, 248.375], [0.0, 0.0, 1.0]])
 EUROC_D = np.array([-0.28340811, 0.07395907, 0.00019359, 1.76187114e-05])
@@ -399,9 +380,29 @@ TAG, PITCH = 0.088, 0.088 * 1.3  # Kalibr april_6x6.yaml: tagSize 0.088, tagSpac
 # 420-440 px (Locus and OpenCV-apriltag, 2026-10-04), against |mean| <= 0.5 px inside 380 px.
 # Tags reaching past it cannot be judged by this protocol.
 EUROC_VALID_RADIUS_PX = 380.0
-# Fixed-point tolerance for the radtan inverse below, in normalised image units
-# (multiply by ~458 px focal for pixels): 1e-12 normalised is ~5e-10 px, i.e. exact
-# for every purpose here. 60 iterations is ~4x what this lens needs.
+
+# Published TUM-VI calib-cam1 cam0 calibration (`dso/camchain.yaml`, equidistant / Kannala-Brandt).
+TUMVI_K = np.array(
+    [
+        [190.97847715128717, 0.0, 254.93170605935475],
+        [0.0, 190.9733070521226, 256.8974428996504],
+        [0.0, 0.0, 1.0],
+    ]
+)
+TUMVI_D = np.array(
+    [
+        0.0034823894022493434,
+        0.0007150348452162257,
+        -0.0020532361418706202,
+        0.00020293673591811182,
+    ]
+)
+TUMVI_W, TUMVI_H = 512, 512
+# Safely inside the 90-degree pinhole horizon for the 195-degree fisheye lens.
+TUMVI_VALID_RADIUS_PX = 255.0
+
+# Fixed-point / Newton-Raphson tolerance for lens inversion below, in normalised image units
+# (radtan) or radians (Kannala-Brandt). 60 iterations is well above what either lens needs.
 _UNDIST_TOL = 1e-12
 _UNDIST_MAX_ITERS = 60
 # A detector joins the reference pool when its leave-one-tag-out median error is below this:
@@ -410,16 +411,45 @@ REFERENCE_MAX_SELF_ERROR_PX = 1.0
 _LOCAL = np.array([[0.0, 0.0], [TAG, 0.0], [TAG, TAG], [0.0, TAG]])
 
 
+@dataclass(frozen=True)
+class BoardCamera:
+    """Published camera model and valid region for the GT-free board scorer."""
+
+    model: str  # "radtan" | "kb"
+    k: np.ndarray
+    d: np.ndarray
+    width: int
+    height: int
+    valid_radius_px: float
+
+    def undist(self, px: np.ndarray) -> np.ndarray:
+        if self.model == "kb":
+            return _kb_undist(px, self.k, self.d)
+        return _radtan_undist(px, self.k, self.d)
+
+    def redist(self, pu: np.ndarray) -> np.ndarray:
+        if self.model == "kb":
+            return _kb_redist(pu, self.k, self.d)
+        return _radtan_redist(pu, self.k, self.d)
+
+    def modelled(self, px: np.ndarray) -> bool:
+        return bool(np.all(np.linalg.norm(px - self.k[:2, 2], axis=1) <= self.valid_radius_px))
+
+
+EUROC_CAMERA = BoardCamera("radtan", EUROC_K, EUROC_D, EUROC_W, EUROC_H, EUROC_VALID_RADIUS_PX)
+TUMVI_CAMERA = BoardCamera("kb", TUMVI_K, TUMVI_D, TUMVI_W, TUMVI_H, TUMVI_VALID_RADIUS_PX)
+
+
 def _board(tid: int, perm: list[int]) -> np.ndarray:
     r, c = divmod(tid, 6)
     return _LOCAL[perm] + np.array([c * PITCH, r * PITCH])
 
 
-def _undist(px: np.ndarray) -> np.ndarray:
+def _radtan_undist(px: np.ndarray, k: np.ndarray, d: np.ndarray) -> np.ndarray:
     """Invert the radtan forward model to a fixed point.
 
     Deliberately *not* ``cv2.undistortPoints``: that runs a fixed, small iteration
-    count with no convergence test, and on this lens it stops short by a
+    count with no convergence test, and on EuRoC it stops short by a
     radius-growing amount -- 0.046 px median at r in [300, 380) and 0.134 px at
     worst, against the 3e-13 a converged fixed point reaches. The shortfall is a
     smooth function of position, so a homography absorbs part of it and the LOO
@@ -429,9 +459,9 @@ def _undist(px: np.ndarray) -> np.ndarray:
     Measured 2026-10-07; see `docs/engineering/benchmarking/euroc_error_budget.md`.
     """
     px = np.asarray(px, dtype=np.float64).reshape(-1, 2)
-    k1, k2, p1, p2 = EUROC_D.ravel()[:4]
-    fx, fy = EUROC_K[0, 0], EUROC_K[1, 1]
-    cx, cy = EUROC_K[0, 2], EUROC_K[1, 2]
+    k1, k2, p1, p2 = d.ravel()[:4]
+    fx, fy = k[0, 0], k[1, 1]
+    cx, cy = k[0, 2], k[1, 2]
     target = np.column_stack(((px[:, 0] - cx) / fx, (px[:, 1] - cy) / fy))
     xy = target.copy()
     step = float("inf")
@@ -454,19 +484,72 @@ def _undist(px: np.ndarray) -> np.ndarray:
     return np.column_stack((xy[:, 0] * fx + cx, xy[:, 1] * fy + cy))
 
 
-def _redist(pu: np.ndarray) -> np.ndarray:
+def _radtan_redist(pu: np.ndarray, k: np.ndarray, d: np.ndarray) -> np.ndarray:
     n = np.c_[
-        (pu[:, 0] - EUROC_K[0, 2]) / EUROC_K[0, 0],
-        (pu[:, 1] - EUROC_K[1, 2]) / EUROC_K[1, 1],
+        (pu[:, 0] - k[0, 2]) / k[0, 0],
+        (pu[:, 1] - k[1, 2]) / k[1, 1],
         np.ones(len(pu)),
     ]
-    out, _ = cv2.projectPoints(n, np.zeros(3), np.zeros(3), EUROC_K, EUROC_D)
+    out, _ = cv2.projectPoints(n, np.zeros(3), np.zeros(3), k, d)
     return out.reshape(-1, 2)
 
 
+def _kb_redist(pu: np.ndarray, k: np.ndarray, d: np.ndarray) -> np.ndarray:
+    """Apply the Kannala-Brandt equidistant forward projection to ideal pixel coordinates."""
+    pu = np.asarray(pu, dtype=np.float64).reshape(-1, 2)
+    k1, k2, k3, k4 = d.ravel()[:4]
+    fx, fy = k[0, 0], k[1, 1]
+    cx, cy = k[0, 2], k[1, 2]
+    x = (pu[:, 0] - cx) / fx
+    y = (pu[:, 1] - cy) / fy
+    r = np.hypot(x, y)
+    theta = np.arctan(r)
+    t2 = theta * theta
+    theta_d = theta * (1.0 + t2 * (k1 + t2 * (k2 + t2 * (k3 + t2 * k4))))
+    scale = np.where(r > 1e-12, theta_d / np.where(r > 1e-12, r, 1.0), 1.0)
+    return np.column_stack((x * scale * fx + cx, y * scale * fy + cy))
+
+
+def _kb_undist(px: np.ndarray, k: np.ndarray, d: np.ndarray) -> np.ndarray:
+    """Invert the Kannala-Brandt equidistant model via Newton-Raphson to ``_UNDIST_TOL`` rad."""
+    px = np.asarray(px, dtype=np.float64).reshape(-1, 2)
+    k1, k2, k3, k4 = d.ravel()[:4]
+    fx, fy = k[0, 0], k[1, 1]
+    cx, cy = k[0, 2], k[1, 2]
+    xd = (px[:, 0] - cx) / fx
+    yd = (px[:, 1] - cy) / fy
+    theta_d = np.hypot(xd, yd)
+    theta = theta_d.copy()
+    step = float("inf")
+    for _ in range(_UNDIST_MAX_ITERS):
+        t2 = theta * theta
+        f = theta * (1.0 + t2 * (k1 + t2 * (k2 + t2 * (k3 + t2 * k4)))) - theta_d
+        fp = 1.0 + t2 * (3.0 * k1 + t2 * (5.0 * k2 + t2 * (7.0 * k3 + 9.0 * t2 * k4)))
+        delta = f / fp
+        theta = theta - delta
+        step = float(np.abs(delta).max(initial=0.0))
+        if step <= _UNDIST_TOL:
+            break
+    else:  # pragma: no cover - converges in a handful of iterations inside the valid disc
+        raise AssertionError(
+            f"Kannala-Brandt inverse did not converge: last step {step:.3e} > {_UNDIST_TOL:.0e} rad."
+        )
+    r = np.tan(theta)
+    scale = np.where(theta_d > 1e-12, r / np.where(theta_d > 1e-12, theta_d, 1.0), 1.0)
+    return np.column_stack((xd * scale * fx + cx, yd * scale * fy + cy))
+
+
+def _undist(px: np.ndarray) -> np.ndarray:
+    return EUROC_CAMERA.undist(px)
+
+
+def _redist(pu: np.ndarray) -> np.ndarray:
+    return EUROC_CAMERA.redist(pu)
+
+
 def _modelled(px: np.ndarray) -> bool:
-    """Whether every point lies where the published lens model holds."""
-    return bool(np.all(np.linalg.norm(px - EUROC_K[:2, 2], axis=1) <= EUROC_VALID_RADIUS_PX))
+    """Whether every point lies where the published EuRoC lens model holds."""
+    return EUROC_CAMERA.modelled(px)
 
 
 def _proj(h: np.ndarray, pts: np.ndarray) -> np.ndarray:
@@ -487,7 +570,7 @@ def _unique(dets: Dets) -> dict[int, np.ndarray]:
     return {i: cs[0] for i, cs in dets.items() if 0 <= i < 36 and len(cs) == 1}
 
 
-def _find_perm(frames: dict[str, tuple[float, Dets]]) -> list[int]:
+def _find_perm(frames: dict[str, tuple[float, Dets]], camera: BoardCamera) -> list[int]:
     """Corner order on the board is detector-convention dependent: the dihedral relabelling
     that best fits a homography is selected per detector (all agree in practice)."""
     best = (float("inf"), DIHEDRAL[0])
@@ -498,7 +581,7 @@ def _find_perm(frames: dict[str, tuple[float, Dets]]) -> list[int]:
             if len(ok) < 6:
                 continue
             src = np.concatenate([_board(i, perm) for i in ok])
-            dst = np.concatenate([_undist(c) for c in ok.values()])
+            dst = np.concatenate([camera.undist(c) for c in ok.values()])
             h, _ = cv2.findHomography(src, dst, 0)
             if h is not None:
                 errs.append(np.median(np.linalg.norm(_proj(h, src) - dst, axis=1)))
@@ -522,20 +605,22 @@ def _loo_errors(dets: dict[int, np.ndarray], perm: list[int]) -> dict[int, np.nd
     return out
 
 
-def _self_consistency(frames: dict[str, tuple[float, Dets]], perm: list[int]) -> float:
+def _self_consistency(
+    frames: dict[str, tuple[float, Dets]], perm: list[int], camera: BoardCamera
+) -> float:
     """Median leave-one-tag-out corner error of a detector against its own other tags."""
     errs = []
     for _, dets in list(frames.values())[::5]:
-        ok = {i: _undist(c) for i, c in _unique(dets).items() if _modelled(c)}
+        ok = {i: camera.undist(c) for i, c in _unique(dets).items() if camera.modelled(c)}
         if len(ok) >= 5:
             errs.extend(e for v in _loo_errors(ok, perm).values() for e in v)
     return float(np.median(errs)) if errs else float("inf")
 
 
-def score_euroc(runs_dir: Path) -> dict[str, Any]:
+def _score_board(runs_dir: Path, camera: BoardCamera) -> dict[str, Any]:
     runs = {n: _frames(r) for n, r in _load_runs(runs_dir).items()}
     names = sorted(runs)
-    perms = {n: _find_perm(runs[n]) for n in names}
+    perms = {n: _find_perm(runs[n], camera) for n in names}
     # The reference is pooled from the detectors whose corners fit a plane among themselves;
     # corners biased per tag (OpenCV NONE/SUBPIX on Kalibr's 2-bit border: about 1.5 px)
     # would otherwise set it, and the verdict would depend on which runs share the directory.
@@ -550,7 +635,7 @@ def score_euroc(runs_dir: Path) -> dict[str, Any]:
     # are produced. Closing this means filtering `LOCUS_PREFIX` out here, as the common-tag
     # sets already do (see `_common` and `score_euroc`'s LOO set) -- that shifts every
     # historical EuRoC figure, so it needs its own re-baselining pass.
-    consistency = {n: _self_consistency(runs[n], perms[n]) for n in names}
+    consistency = {n: _self_consistency(runs[n], perms[n], camera) for n in names}
     pool = [n for n in names if consistency[n] <= REFERENCE_MAX_SELF_ERROR_PX] or names
     st: dict[str, dict[str, float]] = {n: defaultdict(float) for n in names}
     loo: dict[str, dict[tuple[str, int], np.ndarray]] = {n: {} for n in names}
@@ -559,9 +644,9 @@ def score_euroc(runs_dir: Path) -> dict[str, Any]:
         src, dst = [], []
         for n in pool:
             for i, c in _unique(runs[n][fr][1]).items():
-                if _modelled(c):
+                if camera.modelled(c):
                     src.append(_board(i, perms[n]))
-                    dst.append(_undist(c))
+                    dst.append(camera.undist(c))
         if len(src) < 8:
             continue
         href, mask = cv2.findHomography(np.concatenate(src), np.concatenate(dst), cv2.RANSAC, 3.0)
@@ -571,10 +656,12 @@ def score_euroc(runs_dir: Path) -> dict[str, Any]:
         present = set()
         for t in range(36):
             pu = _proj(href, _board(t, DIHEDRAL[0]))
-            if np.any(np.abs(pu - EUROC_K[:2, 2]) > 1500):
+            if np.any(np.abs(pu - camera.k[:2, 2]) > 1500):
                 continue
-            pd = _redist(pu)
-            if np.all((pd >= 3.0) & (pd <= [EUROC_W - 4.0, EUROC_H - 4.0])) and _modelled(pd):
+            pd = camera.redist(pu)
+            if np.all((pd >= 3.0) & (pd <= [camera.width - 4.0, camera.height - 4.0])) and (
+                camera.modelled(pd)
+            ):
                 present.add(t)
         for n in names:
             ms, dets = runs[n][fr]
@@ -583,15 +670,15 @@ def score_euroc(runs_dir: Path) -> dict[str, Any]:
                 for c in cs:
                     # The reference outline in image pixels, where a detector's corner error
                     # lives: undistortion would stretch it 1.5-2x towards this lens's corners.
-                    ref = _redist(_proj(href, _board(i, perms[n]))) if 0 <= i < 36 else None
+                    ref = camera.redist(_proj(href, _board(i, perms[n]))) if 0 <= i < 36 else None
                     # Neither TP nor FP where the lens model cannot judge the tag.
-                    if not _modelled(c) or (ref is not None and not _modelled(ref)):
+                    if not camera.modelled(c) or (ref is not None and not camera.modelled(ref)):
                         continue
                     ok = ref is not None and len(cs) == 1
                     if ref is not None and ok:
                         ok = bool(np.linalg.norm(c - ref, axis=1).max() <= 4.0)
                     if ok:
-                        good[i] = _undist(c)
+                        good[i] = camera.undist(c)
                         st[n]["tp"] += 1
                     else:
                         st[n]["fp"] += 1
@@ -626,10 +713,18 @@ def score_euroc(runs_dir: Path) -> dict[str, Any]:
     return out
 
 
+def score_euroc(runs_dir: Path) -> dict[str, Any]:
+    return _score_board(runs_dir, EUROC_CAMERA)
+
+
+def score_tumvi(runs_dir: Path) -> dict[str, Any]:
+    return _score_board(runs_dir, TUMVI_CAMERA)
+
+
 def score(name: str, runs_dir: Path) -> dict[str, Any]:
     spec = load_specs()[name.split("@")[0]]
-    if spec.scorer == "liu4k":
-        return score_liu4k(spec, runs_dir)
+    if spec.scorer == "tumvi":
+        return score_tumvi(runs_dir)
     if spec.scorer == "euroc":
         return score_euroc(runs_dir)
     return score_gt(spec, runs_dir)

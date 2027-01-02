@@ -9,7 +9,7 @@ can never silently diverge between the printed summary and the emitted records.
 
 Kept numpy-only (no ``locus`` / ``cv2`` / ``pupil_apriltags`` import): it also owns the
 ground-truth record :class:`TagGroundTruth` and the AprilTag 3 corner order, so scorers and
-reference runners (``tools.bench.sota``, ``tools.bench.liu4k``) need neither the Locus wheel
+reference runners (``tools.bench.sota``) need neither the Locus wheel
 nor the other detectors. ``utils`` re-exports both.
 """
 

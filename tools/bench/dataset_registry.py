@@ -3,7 +3,7 @@
 Usage (normally via ``cargo xtask data ...``)::
 
     python -m tools.bench.dataset_registry list
-    python -m tools.bench.dataset_registry fetch euroc liu4k [--dest DIR] [--force]
+    python -m tools.bench.dataset_registry fetch euroc tumvi [--dest DIR] [--force]
     python -m tools.bench.dataset_registry fetch hub [--subsets all|a,b,c]
     python -m tools.bench.dataset_registry verify [name ...]
 
@@ -31,6 +31,7 @@ import sys
 import tarfile
 import time
 import tomllib
+import urllib.parse
 import urllib.request
 import zipfile
 from dataclasses import dataclass, field
@@ -40,7 +41,7 @@ from typing import Any, Literal
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "xtask" / "datasets.toml"
 STAMP = ".locus-dataset.json"
-KINDS = ("hf-hub-subsets", "hf-archive", "url-zip")
+KINDS = ("hf-hub-subsets", "hf-archive", "url-archive")
 # Reserved top-level table: benchmark definitions (`tools/bench/sota/spec.py`), not datasets.
 SOTA_TABLE = "sota"
 URL_TIMEOUT_S = 60  # per socket operation; a stalled server fails instead of hanging
@@ -111,8 +112,8 @@ def load_manifest(path: Path = MANIFEST) -> dict[str, Dataset]:
             )
         if ds.kind == "hf-archive" and not (ds.files and ds.ready):
             raise ValueError(f"{name}: hf-archive needs `files` and `ready`")
-        if ds.kind == "url-zip" and not (ds.url and ds.md5 and ds.ready):
-            raise ValueError(f"{name}: url-zip needs `url`, `md5` and `ready`")
+        if ds.kind == "url-archive" and not (ds.url and ds.md5 and ds.ready):
+            raise ValueError(f"{name}: url-archive needs `url`, `md5` and `ready`")
         if not ds.dest.startswith("tests/data/"):
             raise ValueError(f"{name}: dest must live under tests/data/ (gitignored)")
         out[name] = ds
@@ -235,13 +236,19 @@ def _md5(path: Path) -> str:
     return h.hexdigest()
 
 
-def _fetch_url_zip(ds: Dataset, dest: Path) -> None:
+def _archive_filename(ds: Dataset) -> str:
+    assert ds.url is not None
+    name = Path(urllib.parse.urlparse(ds.url).path).name
+    return name or f"{ds.name}.archive"
+
+
+def _fetch_url_archive(ds: Dataset, dest: Path) -> None:
     assert ds.url is not None and ds.md5 is not None
-    archive = dest / f"{ds.name}.zip"
+    archive = dest / _archive_filename(ds)
     if archive.exists() and _md5(archive) == ds.md5:
         print(f"[{ds.name}] reusing verified {archive.name}")
     else:
-        part = archive.with_suffix(".zip.part")
+        part = dest / f"{archive.name}.part"
         h = hashlib.md5(usedforsecurity=False)
         size = f" ({ds.size / 1e9:.1f} GB)" if ds.size else ""
         print(f"[{ds.name}] downloading {ds.url}{size}, license {ds.license}")
@@ -325,7 +332,7 @@ def fetch(
     if ds.kind == "hf-archive":
         _fetch_hf_archive(ds, out)
     else:
-        _fetch_url_zip(ds, out)
+        _fetch_url_archive(ds, out)
     if not is_ready(ds, out):
         raise RuntimeError(f"{name}: fetched but readiness markers {ds.ready} are missing in {out}")
     _write_stamp(ds, out)

@@ -20,7 +20,7 @@ This convention is strictly followed to ensure that sub-pixel corner refinement 
 !!! warning "Interop with OpenCV, Kalibr and integer-centre data"
     The axes and origin match OpenCV, but the pixel-centre convention does **not**. OpenCV
     (`cornerSubPix`, `cv2.aruco`, camera matrices from `calibrateCamera`), Kalibr calibrations and
-    datasets annotated in that convention (e.g. Liu4K) put the centre of the top-left pixel at
+    datasets annotated in that convention put the centre of the top-left pixel at
     $(0, 0)$. Convert before mixing them: $x_\text{OpenCV} = x_\text{Locus} - 0.5$ (same for $y$).
     Passing Locus corners unchanged to `cv2.solvePnP` with an OpenCV-calibrated $K$ shifts the
     principal point by half a pixel. The offset is measured at $+0.50$ px against `cornerSubPix`

@@ -20,7 +20,7 @@ from typing import Any
 
 from tools.bench.dataset_registry import MANIFEST, SOTA_TABLE, Dataset, fetch, load_manifest
 
-SCORERS = ("liu4k", "euroc", "gt-csv", "gt-hub")
+SCORERS = ("tumvi", "euroc", "gt-csv", "gt-hub")
 CONVENTIONS = ("opencv", "locus")
 
 

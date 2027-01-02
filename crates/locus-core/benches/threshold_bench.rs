@@ -69,7 +69,7 @@ fn bench_threshold_real_icra_apply(bencher: divan::Bencher) {
     });
 }
 
-/// `LocalMean` threshold map (radius 7, the Liu4K/EuRoC candidate) on the 1080p ICRA frame,
+/// `LocalMean` threshold map (radius 7, the EuRoC/TUM-VI candidate) on the 1080p ICRA frame,
 /// telemetry off (empty binary output) as in production.
 #[bench]
 fn bench_threshold_real_icra_local_mean(bencher: divan::Bencher) {
